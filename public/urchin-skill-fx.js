@@ -4,7 +4,7 @@ export function createUrchinSkillFX(THREE){
  const lanceFX=createUrchinLanceFX(THREE);const group=new THREE.Group();group.name='青ウニ / radial skill crowns';const items=new Map(),g=new THREE.ConeGeometry(.045,.24,5),m=new THREE.MeshBasicMaterial({color:'#a9f1e4',transparent:true,opacity:.9,depthWrite:false});
  const laneG=new THREE.BoxGeometry(1,1,1),warnM=new THREE.MeshBasicMaterial({color:'#18b5a2',transparent:true,opacity:.65,depthWrite:false}),hitM=new THREE.MeshBasicMaterial({color:'#e9fff9',transparent:true,opacity:.9,depthWrite:false}),up=new THREE.Vector3(0,0,1);
  const waveG=new THREE.SphereGeometry(1,20,12),ringG=new THREE.TorusGeometry(1,.045,5,36),darkM=new THREE.MeshBasicMaterial({color:'#062b43',transparent:true,opacity:.76,depthWrite:false}),rimM=new THREE.MeshBasicMaterial({color:'#5ffff0',transparent:true,opacity:.8,depthWrite:false}),wireM=new THREE.MeshBasicMaterial({color:'#35a5ac',wireframe:true,transparent:true,opacity:.45,depthWrite:false}),pose=new THREE.Object3D();
- function update(events,now,options={}){const {actors=[],externalProps=false}=options;lanceFX.update(events,now,options);if(lanceFX.group.visible)group.add(lanceFX.group);else lanceFX.group.removeFromParent();const seen=new Set();for(const e of events){if(!e.type.startsWith('urchin-'))continue;
+ function update(events,now,options={}){const {actors=[],findActor=id=>actors.find(actor=>actor.id===id),externalProps=false}=options;lanceFX.update(events,now,options);if(lanceFX.group.visible)group.add(lanceFX.group);else lanceFX.group.removeFromParent();const seen=new Set();for(const e of events){if(!e.type.startsWith('urchin-'))continue;
  if(e.type==='urchin-gloom'){
   seen.add(e.id);let root=items.get(e.id);if(!root){root=new THREE.Group();root.name='青ウニ / 深潮 traveling wave';
    root.add(new THREE.Mesh(waveG,darkM),new THREE.Mesh(waveG,wireM),new THREE.Mesh(ringG,rimM));
@@ -20,7 +20,7 @@ export function createUrchinSkillFX(THREE){
   continue;
  }
  if(e.type==='urchin-lance')continue;
- const actor=actors.find(a=>a.id===(e.targetId||e.sourceId));if(!actor?.alive)continue;seen.add(e.id);let root=items.get(e.id);if(!root){root=new THREE.Group();root.name=e.type;group.add(root);items.set(e.id,root);const count=e.type==='urchin-trident'?3:8;for(let i=0;i<count;i++){const a=i*Math.PI*2/count,spine=new THREE.Mesh(g,m);spine.position.set(Math.cos(a)*.32,0,Math.sin(a)*.32);spine.rotation.z=-Math.PI/2;spine.rotation.y=-a;spine.raycast=()=>{};root.add(spine);}}
+ const actor=findActor(e.targetId||e.sourceId);if(!actor?.alive)continue;seen.add(e.id);let root=items.get(e.id);if(!root){root=new THREE.Group();root.name=e.type;group.add(root);items.set(e.id,root);const count=e.type==='urchin-trident'?3:8;for(let i=0;i<count;i++){const a=i*Math.PI*2/count,spine=new THREE.Mesh(g,m);spine.position.set(Math.cos(a)*.32,0,Math.sin(a)*.32);spine.rotation.z=-Math.PI/2;spine.rotation.y=-a;spine.raycast=()=>{};root.add(spine);}}
  root.position.set(actor.x,(actor.y||0)+2.05-(actor.crouch||0)*.55,actor.z);root.rotation.y=now*.8;
  }for(const[id,o]of items)if(!seen.has(id)){o.removeFromParent();items.delete(id);}}
  function reset(){lanceFX.reset();lanceFX.group.removeFromParent();for(const o of items.values())o.removeFromParent();items.clear();}return{group,update,reset,dispose(){lanceFX.dispose();reset();group.removeFromParent();g.dispose();m.dispose();laneG.dispose();warnM.dispose();hitM.dispose();waveG.dispose();ringG.dispose();darkM.dispose();rimM.dispose();wireM.dispose();}};

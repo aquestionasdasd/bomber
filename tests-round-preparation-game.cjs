@@ -144,8 +144,12 @@ async function main() {
  check('expanded real-map barriers reach all three fronts; visible edges and authoritative local/remote bounds agree',()=>{
   const real=harness({realMap:true});real.reset();for(const id of['hashimoto','hirakata']){
    real.sandbox.id=id;real.run("selectArena(id);match.phase='buy';exploring=false;syncBuyBarrier();var a=map.buyAreas.attack,d=map.buyAreas.defend;");
-   for(const x of[-65,0,65]){real.sandbox.x=x;assert.ok(real.run('buyAreaContains(a,x,50,.34)'));assert.ok(real.run('buyAreaContains(d,x,-50,.34)'));assert.equal(real.run('buyAreaContains(a,x,20,.34)'),false);assert.equal(real.run('buyAreaContains(d,x,-5,.34)'),false);}
-   assert.equal(real.run('buyBarrier.geometry.getAttribute("position").count'),24);assert.equal(real.run('buyBarrier.position.y'),0);assert.ok(real.run('map.teamSpawns.attack.every(p=>buyAreaContains(a,p.x,p.z,.34))&&map.teamSpawns.defend.every(p=>buyAreaContains(d,p.x,p.z,.34))'));
+   if(id==='hirakata'){
+    // Hirakata's attack spawn is on the narrow elevated south deck.
+    assert.ok(real.run('buyAreaContains(a,8,76,.34)&&buyAreaContains(d,0,-115,.34)'));
+    assert.ok(real.run('!buyAreaContains(a,3,76,.34)&&!buyAreaContains(d,0,-50,.34)'));
+   }else for(const x of[-65,0,65]){real.sandbox.x=x;assert.ok(real.run('buyAreaContains(a,x,50,.34)'));assert.ok(real.run('buyAreaContains(d,x,-50,.34)'));assert.equal(real.run('buyAreaContains(a,x,20,.34)'),false);assert.equal(real.run('buyAreaContains(d,x,-5,.34)'),false);}
+   assert.equal(real.run('buyBarrier.geometry.getAttribute("position").count'),24);assert.equal(real.run('buyBarrier.position.y'),id==='hirakata'?6.4:0);assert.ok(real.run('map.teamSpawns.attack.every(p=>buyAreaContains(a,p.x,p.z,.34))&&map.teamSpawns.defend.every(p=>buyAreaContains(d,p.x,p.z,.34))'));
   }
   setup();h.run("map.buyAreas.attack={minX:-82,maxX:82,minZ:18,maxZ:82};match.phase='buy';player.z=18.34;moveEntity(player,0,-2)");assert.ok(h.run('player.z>=18.34-1e-8'));h.run("match.phase='live';moveEntity(player,0,-2)");assert.ok(h.run('player.z<18'));
   remote();h.run("map.buyAreas.attack={minX:-82,maxX:82,minZ:18,maxZ:82};match.phase='buy';remote.z=18.34;netInputs.get('guest').input={x:0,z:0,y:0};updateRemoteActor(remote,.05)");assert.ok(h.run('remote.z>=18.34-1e-8'));

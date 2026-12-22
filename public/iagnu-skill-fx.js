@@ -1,3 +1,4 @@
+import { particleSurface } from './graphics.js';
 import { isLobbedSkill, validThrowFlight, throwDelay } from './skill-throw.js';
 import { skillProjectilePosition } from './character-skills.js';
 import { IAGNU_SKILLS } from './abilities.js';
@@ -34,7 +35,7 @@ function acquireAssets(THREE){
     const letter=shape=>{const geometry=new THREE.ExtrudeGeometry(shape,{depth:.045,bevelEnabled:true,bevelSize:.006,bevelThickness:.004,bevelSegments:2,steps:1,curveSegments:6});geometry.translate(0,-.10,-.0225);geometry.computeBoundingBox();geometry.computeBoundingSphere();return geometry;};
     const iGeometry=letter(i),aGeometry=letter(a);
     const gold=new THREE.MeshStandardMaterial({color:'#e0c66b',roughness:.3,metalness:.58});gold.name='IAGNU skill / brushed gold serif metal';
-    const cue=new THREE.MeshBasicMaterial({color:'#ffffff',vertexColors:true,transparent:true,opacity:1,depthWrite:false,depthTest:true,side:THREE.DoubleSide});cue.name='IAGNU skill / restrained gold lines';cue.forceSinglePass=true;
+    const cue=particleSurface(new THREE.MeshBasicMaterial({color:'#ffffff',vertexColors:true,transparent:true,opacity:1,depthWrite:false,depthTest:true,side:THREE.DoubleSide}),'iagnuOpacity');cue.name='IAGNU skill / restrained gold lines';cue.forceSinglePass=true;
     cue.onBeforeCompile=shader=>{
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float iagnuOpacity;\nvarying float vIagnuOpacity;').replace('#include <begin_vertex>','#include <begin_vertex>\nvIagnuOpacity=iagnuOpacity;');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vIagnuOpacity;').replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.a *= vIagnuOpacity;');

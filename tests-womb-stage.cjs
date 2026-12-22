@@ -38,6 +38,35 @@ async function main(){
  check('approved entry routes and 3F loop can be walked with the BOT radius',()=>{
   for(const floor of layout.WOMB_PLAN)for(const route of floor.routes){const points=route.p.map(p=>layout.wombPoint(...p,layout.WOMB_LEVELS[floor.n-1]));walk(points,60,.4);}
  });
+ check('stair returns block views of landings and flights and close terminal pockets',()=>{
+  const rays=[],p=layout.wombPoint;
+  for(const [core,[x]] of layout.WOMB_CORES.entries())for(const [f,y] of layout.WOMB_LEVELS.entries()){
+   for(const z of [29.9,30.7,31.5])for(const eye of [1.05,1.55])for(const lane of [0,1]){
+    const a=p(core?25.7:8.3,z,y+eye),cx=x+(lane?3.425:.975);
+    for(const bz of [29.3,30.4])rays.push([a,p(cx,bz,y+eye)]);
+    if(lane?f>0:f<3)for(const bz of [28.4,28.8])rays.push([a,p(cx,bz,y+eye+(lane?-1:1)*(29-bz)*1.8/3.4)]);
+   }
+   if(f===2||f===3&&core===0)for(const dx of [1,2,3])for(const eye of [1.05,1.55])
+    rays.push([p(x+dx,23.1,y+eye),p(x+dx,24.8,y+.2)]);
+  }
+  h.sandbox.rays=rays;
+  h.run(`for(const [a,b] of rays){
+   if(map.collision.rayClear(a.x,a.y,a.z,b.x,b.y,b.z))throw Error('open stair sightline '+JSON.stringify([a,b]));
+   const origin=new THREE.Vector3(a.x,a.y,a.z),dir=new THREE.Vector3(b.x,b.y,b.z).sub(origin);
+   const ray=new THREE.Raycaster(origin,dir.clone().normalize(),0,dir.length());
+   if(!ray.intersectObject(map.world,true).some(hit=>hit.object.userData.solid))throw Error('invisible blocker '+JSON.stringify([a,b]));
+  }`);
+  for(const [x,z] of layout.WOMB_CORES)for(const q of [p(x+1,z+.8,0),p(x+1,z+3,10.8)]){
+   h.sandbox.pocket=q;
+   assert.equal(h.run('canStand(pocket.x,pocket.z,.34,pocket.y,1.15)'),false,'crouched body in closed pocket');
+  }
+ });
+ check('intact WOMB reuses its graph after a map switch',()=>{
+  const first=h.run('arenaNavigation(map,map.bounds)');
+  h.run("selectArena('hashimoto');selectArena('womb');");
+  assert.equal(h.run('navigation===arenaNavigation(map,map.bounds)'),true);
+  assert.equal(h.run('navigation')===first,true);
+ });
  check('navigation reaches both sites from each side, without teleport edges or wall crossings',()=>{
   const result=copy(h.run(`(()=>{const out=[];for(const side of ['attack','defend'])for(const start of map.teamSpawns[side])for(const site of map.sites){const path=navigation.path(start.x,start.z,site.x,site.z,start.y,site.y);let p=start,clear=path.length>0;for(const q of path){clear&&=navigation.clearSegment(p.x,p.z,q.x,q.z,p.y,q.y);p=q;}out.push({side,start,site:site.id,count:path.length,clear,last:p});}return out;})()`));
   for(const r of result){assert.ok(r.clear,JSON.stringify(r));near(r.last.y,r.site==='A'?3.6:10.8,'site height');}
@@ -83,6 +112,13 @@ async function main(){
    assert.equal(result.uses,1,gate.id);near(result.y,gate.exit.y,gate.id);
   }
  });
+ check('off-grid turns keep a walkable first leg from the actual BOT position',()=>{
+  for(const [x,z,y,bx,bz,by] of [[-9.95,2.149,10.8,0,18,7.2],[10.449,-2.127,3.6,2,18,7.2],[10.579,-.179,10.8,.1,-13.2,10.8]]){
+   h.sandbox.from={x,z,y};h.sandbox.to={x:bx,z:bz,y:by};
+   const points=copy(h.run(`(()=>{const points=navigation.path(from.x,from.z,to.x,to.z,from.y,to.y);let p=from;for(const q of points){if(!navigation.clearSegment(p.x,p.z,q.x,q.z,p.y,q.y))throw Error(JSON.stringify({p,q}));p=q;}return points;})()`));
+   assert.ok(points.length);walk([{x,z,y},...points],60,.4);
+  }
+ });
  check('round preparation preserves 1F/3F starts, support and raised defender barrier',()=>{
   for(const side of ['attack','defend']){reset();h.sandbox.side=side;
    const result=copy(h.run(`(()=>{exploring=false;match=new MatchRules({startingSide:side});spawnRound(true);syncBuyBarrier();const y=player.y;updateActorVertical(player,1/20,.34);return {y,after:player.y,barrier:buyBarrier.position.y,bomber:match.spike.status,clear:canStand(player.x,player.z,.34,player.y)};})()`));
@@ -97,6 +133,15 @@ async function main(){
     updateBots.tactics={update:()=>({siteId:'B',roles:new Map([[bot.id,{role:'entry',siteId:'B',goal:site}]])}),contacts:()=>[],investigation:()=>null,reset(){}};
     let i=0;for(;i<1600;i++){elapsed+=.05;updateBots(.05);if(Math.hypot(bot.x-site.x,bot.y-site.y,bot.z-site.z)<.5)break;}updateBots.tactics=null;return {reached:i<1600,x:bot.x,y:bot.y,z:bot.z,seconds:i*.05};})()`));assert.ok(result.reached,JSON.stringify({core,...result}));near(result.y,10.8,'BOT reaches B floor');
   }
+ });
+ check('a BOT reloading on 4F finds cover on the current floor',()=>{
+  reset();const r=copy(h.run(`(()=>{exploring=false;const site=map.sites[1];
+   Object.assign(player,{x:site.x,y:site.y,z:site.z+1,team:'blue'});
+   makeBot(site,0,'red',{id:'red-0',team:'red',primary:'vandal',secondary:'classic',armor:0,credits:0,kit:new DuelistKit({character:'nope'})});
+   const b=bots[0];Object.assign(b,{aiWeapon:'vandal',aiAmmo:0,nextSkillAt:Infinity,target:player,think:100,reactionUntil:0,fire:0});b.group.rotation.y=0;
+   for(let i=0;i<20&&!b.aiReload;i++){elapsed+=.05;updateBots(.05);}const p=b.reloadGoal;
+   return {reload:b.aiReload,cover:p,walkable:!!p&&navigation.clearSegment(b.x,b.z,p.x,p.z,b.y,p.y)};})()`));
+  assert.ok(r.reload>0&&r.walkable,JSON.stringify(r));near(r.cover.y,10.8,'cover floor');
  });
  check('practice HUD and four floor plans can render between named areas without stale floor state',()=>{
   reset();for(const y of layout.WOMB_LEVELS){h.sandbox.floorY=y;h.run(`player.y=floorY;updateHUD();drawMinimap($('minimap'));mapDisplayFloor=map.floorIndex(floorY)+1;drawMinimap($('large-minimap'),true);`);assert.match(h.run("$('zone').textContent"),new RegExp('^'+(layout.wombFloorIndex(y)+1)+'F'));}

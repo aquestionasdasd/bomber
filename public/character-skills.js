@@ -313,9 +313,14 @@ export function createCharacterSkills() {
     }
     return effects;
   }
-  function update(actors, now, round, { reachable, groundHeight, lanceGroundHeight, cameraSweep, grenadeSweep } = {}) {
+  function update(actors, now, round, { reachable, groundHeight, lanceGroundHeight, cameraSweep, grenadeSweep, actorView } = {}) {
     if (!advance(now, round)) return [];
-    const effects = [], list = Array.isArray(actors) ? actors : [];tide.prune(now,list);
+    // Expiry and death cleanup still run on quiet ticks. They only read
+    // identity and health, so defer ground/weapon/remote view construction
+    // until a surviving event actually needs a gameplay snapshot.
+    const effects = [], roster = Array.isArray(actors) ? actors : [];
+    const list = active.size && actorView ? roster.map(actorView) : roster;
+    tide.prune(now,list);
     for(const[id,b]of nearsights)if(!list.some(a=>living(a)&&a.id===id))nearsights.delete(id);
     // A placed tag remains after its source dies. A personal movement effect
     // ends permanently on death/removal, rather than reviving with the actor.

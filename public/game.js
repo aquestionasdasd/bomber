@@ -1,4 +1,8 @@
+import { occlusionWalls, drawMatch } from './stage-visibility.js';
+import { accelerateStage } from './stage-raycast.js';
+import { graphics, finishStation, createResolutionBudget } from './graphics.js';
 import {rampHeight,movementTop} from './collision.js';
+import {createDaylightSky} from './daylight-sky.js';
 import {packRobotEvents,unpackRobotEvents} from './ember-robot-wire.js';
 import {createRobotArmy} from './ember-robots.js';
 import {createRobotFX} from './ember-robots-fx.js';
@@ -23,7 +27,7 @@ import { createFlashStatusFX } from './flash-status-fx.js';
 import { planNopeWalk, nopeWalkPose } from './nope-walk.js';
 import {busPoint} from './bus-service.js';
 import { createBusHornScheduler } from './bus-horn.js';
-import {busHitsBox} from './bus-destruction.js';
+import {busHitsBox,busImpactPoint} from './bus-destruction.js';
 import { createSkillSpectacle, createSkillFeedback, SKILL_LOOKS } from './skill-spectacle.js';
 import { createFullComboTracker, renderRoundBanner } from './full-combo.js';
 import { ONNARA_SKILLS } from './abilities.js';
@@ -121,23 +125,24 @@ const renderExperiments=typeof location!=='undefined'?new URLSearchParams(locati
 let renderer,lowLatencyCanvas=false;
 try {
   let context;
-  if(renderExperiments.get('lowLatencyCanvas')==='1'){
+  if(!graphics.renderer&&renderExperiments.get('lowLatencyCanvas')==='1'){
     // three.js does not forward this hint, so request the context directly.
     // A browser that ignores or rejects it falls back to the ordinary path.
     try{context=canvas.getContext('webgl2',{alpha:false,depth:true,stencil:true,antialias:true,premultipliedAlpha:true,preserveDrawingBuffer:false,powerPreference:'high-performance',desynchronized:true})||undefined;}catch{context=undefined;}
     lowLatencyCanvas=!!context?.getContextAttributes?.().desynchronized;
   }
-  renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' });
+  renderer = graphics.renderer||new THREE.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' });
 } catch (error) {
   $('loading').hidden = true;
   $('error').hidden = false;
   $('error').textContent = '3D表示を開始できませんでした。WebGL対応のChrome / Edgeで開いてください。';
   throw error;
 }
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.7));
+const resolutionBudget=graphics.economy?createResolutionBudget(dpr=>renderer.setPixelRatio(dpr)):null;
+renderer.setPixelRatio(Math.min(devicePixelRatio,graphics.economy?1:1.7));
 if(renderExperiments.get('hudVignette')==='0'&&typeof document!=='undefined')document.documentElement?.classList?.add('no-hud-vignette');
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
@@ -165,15 +170,40 @@ sun.shadow.normalBias = 0.025;
 sun.shadow.bias = -0.00012;
 scene.add(sun);
 scene.add(sun.target);
+const daylightSky=createDaylightSky(THREE,sun);
+scene.add(daylightSky);
+let menuShadowWorld=null,lastShadowTime=-1,lastDrawCalls=0;
 const environment = new THREE.Group();
 scene.add(environment);
 const rangeControl=createRangeControl(THREE);
-let map = createMap(THREE, environment);
+const settings = (() => { try { return JSON.parse(localStorage.getItem('hashimoto-settings') || '{}'); } catch { return {}; } })();
+const initialArena=normalizeMapId(renderExperiments.get('map')||settings.mapId||(graphics.renderer?'womb-v3':'hashimoto'));
+function buildArena(id){
+  const arena=createMap(THREE,environment,id);
+  if(graphics.renderer){
+    if(!arena.rebuilt&&(!arena.id||arena.id==='hirakata'))finishStation(arena.world);
+    accelerateStage(THREE,arena.world,true);
+    arena.renderWalls=occlusionWalls(arena);arena.renderHidden=[];
+  }
+  return arena;
+}
+let map = buildArena(initialArena);
 map.bomberCollapse=createBuildingCollapse(THREE,map);scene.add(map.bomberCollapse.group);
-const arenaCache=new Map([['hashimoto',map]]);
-const textureFiltering = Math.min(8,renderer.capabilities.getMaxAnisotropy());
+const arenaCache=new Map([[initialArena,map]]);
+const textureFiltering = Math.min(8,renderer.getMaxAnisotropy?.()??renderer.capabilities.getMaxAnisotropy());
 environment.traverse(object=>{for(const material of Array.isArray(object.material)?object.material:[object.material])if(material?.map)material.map.anisotropy=textureFiltering;});
-let navigation = createNavigation(map);
+let navigation;
+// These layered graphs depend on the intact layout and play bounds.
+// Their movement caches track the map's current collision revision.
+const layeredGraphs=new WeakMap();
+function arenaNavigation(arena,bounds){
+  if((!arena.rebuilt&&arena.id!=='trc'&&arena.id!=='womb')||arena.world.userData.bomberCollapsed)return createNavigation({...arena,bounds});
+  const key=[bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ].join(':');
+  let byBounds=layeredGraphs.get(arena);if(!byBounds)layeredGraphs.set(arena,byBounds=new Map());
+  if(!byBounds.has(key))byBounds.set(key,createNavigation({...arena,bounds}));
+  return byBounds.get(key);
+}
+navigation=arenaNavigation(map,map.combatBounds||map.bounds);
 const botsGroup = new THREE.Group();
 scene.add(botsGroup);
 const effectsGroup = new THREE.Group();
@@ -271,7 +301,7 @@ let mouseAnchor=null,renderedRecoil=0,mouseEventSource='mousemove';
 // Explicit local diagnosis only. No storage, network transmission or per-event DOM work.
 const mouseInputTrace=typeof location!=='undefined'&&new URLSearchParams(location.search).has('inputTrace')?{rows:new Array(2048),next:0,size:0}:null;
 const levels = { hard:{ interval:.7, aim:.94, speed:2.7, turnRate:Math.PI*.8, reaction:.14 } };
-const settings = (() => { try { return JSON.parse(localStorage.getItem('hashimoto-settings') || '{}'); } catch { return {}; } })();
+
 const savedSensitivity=Number(settings.sensitivity);
 if(Number.isFinite(savedSensitivity)&&savedSensitivity>0)sensitivity=clamp(savedSensitivity*(settings.lookVersion===2?1:.35),.05,1.5);
 if (settings.volume !== undefined) volume = clamp(Number(settings.volume), 0, 1);
@@ -349,10 +379,16 @@ let grassFrame=null,grassPrevious=null;
 function grassUsable(actor){return actor?.alive&&!actor.trcLadder&&!actor.trafficLaunch&&!carMotionActive(actor)&&!busSeat(actor);}
 function grassPlatforms(){
   if(!match||!['buy','live'].includes(match.phase))return [];
-  return [player,...bots].filter(a=>grassUsable(a)&&a.kit?.character==='veil').map(a=>grassPlatform(a,a===player?a.yaw+Math.PI:a.remoteId&&Number.isFinite(a.netYaw)?a.netYaw+Math.PI:a.group.rotation.y));
+  const shapes=[];
+  for(let i=-1;i<bots.length;i++){
+    const a=i<0?player:bots[i];if(a.kit?.character!=='veil'||!grassUsable(a))continue;
+    shapes.push(grassPlatform(a,a===player?a.yaw+Math.PI:a.remoteId&&Number.isFinite(a.netYaw)?a.netYaw+Math.PI:a.group.rotation.y));
+  }
+  return shapes;
 }
-function grassSupport(actor,shapes=grassPlatforms()){
+function grassSupport(actor,shapes){
   if(!grassUsable(actor)||Math.abs(actor.vy||0)>1e-5)return null;
+  shapes??=grassPlatforms();
   return shapes.find(p=>p.id!==actor.id&&Math.abs(actor.y-p.top)<=.035&&grassOverlaps(p,actor.x,actor.z))||null;
 }
 function grassHeadClear(actor,x,z,r,feet,height,separatingOwner=null){return !grassPlatforms().some(p=>p.id!==actor.id&&p.id!==actor.grassCarryOwner&&p.id!==separatingOwner&&grassBlocks(p,x,z,r,feet,height));}
@@ -423,6 +459,9 @@ function actorGrounded(actor){
   if(!actor?.alive||!Number.isFinite(actor.y)||Number.isFinite(actor.vy)&&Math.abs(actor.vy)>1e-5)return false;
   let floor=map.floorBaseAt?.(actor.x,actor.z)??0;const ramp=rampFloor(actor.x,actor.z);
   if(ramp!==null&&ramp<=actor.y+.001)floor=ramp;
+  // Higher eligible supports are at or just below the feet; they cannot
+  // invalidate a floor that already grounds this actor.
+  if(Math.abs(actor.y-floor)<=.035)return true;
   for(const c of map.collision.query(actor.x,actor.z,.34)){const top=movementTop(c,actor.x,actor.z);if(!c.disabled&&top<=actor.y+.001&&top>floor&&map.collision.overlaps(c,actor.x,actor.z,.34))floor=top;}
   const head=grassSupport(actor);if(head)floor=Math.max(floor,head.top);
   return Math.abs(actor.y-floor)<=.035;
@@ -476,8 +515,14 @@ function tickServiceReload(actor,dt){
   actor.serviceReload=null;ordinarySkills.cancelService(actor.id);return true;
 }
 function ordinaryActorView(actor){return {...actor,grounded:actorGrounded(actor),weaponId:actorWeaponId(actor)};}
-function actorMovementScale(actor,grounded=actorGrounded(actor)){
-  const view={...actor,grounded};
+// Only these fields are read by movement effects, their floor and sight
+// callbacks, and slow mitigation. Keep inventory and AI state out of this
+// per-actor, per-step copy. Casts still receive the full ordinaryActorView.
+function movementView(actor,grounded){
+  const {id,team,alive,hp,x,y,z,crouch}=actor;
+  return {id,team,alive,hp,x,y,z,crouch,grounded};
+}
+function actorMovementScale(actor,grounded=actorGrounded(actor),view=movementView(actor,grounded)){
   if(!view.grounded)for(const event of ordinarySkills.events(elapsed))if(event.type==='veil-turf'&&event.sourceId===actor.id){
     if(actor===player)actor.turfMovementEnded=true;
     if(isGuest()&&actor===player)stoppedTurfEvents.set(event.id,event.endsAt);
@@ -486,22 +531,23 @@ function actorMovementScale(actor,grounded=actorGrounded(actor)){
 }
 function actorSpeedScale(actor,movementGrounded=actorGrounded(actor)){
   if(match?.phase!=='live')return 1;
-  const view={...ordinaryActorView(actor),grounded:movementGrounded};
+  const view=movementView(actor,movementGrounded);
   if((!view.grounded||!view.alive)&&isGuest()&&actor===player)for(const event of ordinarySkills.events(elapsed))if(event.type==='frost-unravel'&&event.sourceId===actor.id){
     stoppedFrostEvents.set(event.id,event.endsAt);while(stoppedFrostEvents.size>20)stoppedFrostEvents.delete(stoppedFrostEvents.keys().next().value);
   }
   const raw=Math.min(robotArmy.speedScale(actor,elapsed),zoneAbilities.speedMultiplier(actor,elapsed),ordinarySkills.speedScale(view,elapsed,{reachable:ordinaryReachable,groundHeight:ordinaryGroundHeight}));
-  return ordinarySkills.mitigateSlow(view,raw,elapsed)*actorMovementScale(actor,movementGrounded);
+  return ordinarySkills.mitigateSlow(view,raw,elapsed)*actorMovementScale(actor,movementGrounded,view);
 }
-function frostSlideSpeed(actor,grounded=actorGrounded(actor)){
+function frostSlideSpeed(actor,grounded){
   if(match?.phase!=='live'||!actor||actor.kit?.character!=='frost')return 0;
+  grounded??=actorGrounded(actor);
   // Preserve the guest tombstone before the speed query removes an airborne
   // event; otherwise the next delayed host snapshot could revive its entry.
   if(isGuest()&&actor===player&&(!grounded||!actor.alive))for(const event of ordinarySkills.events(elapsed))if(event.type==='frost-unravel'&&event.sourceId===actor.id){
     stoppedFrostEvents.set(event.id,event.endsAt);while(stoppedFrostEvents.size>20)stoppedFrostEvents.delete(stoppedFrostEvents.keys().next().value);
   }
   if(isGuest()&&actor===player&&ordinarySkills.events(elapsed).some(event=>event.type==='frost-unravel'&&event.sourceId===actor.id&&stoppedFrostEvents.has(event.id)))return 0;
-  return ordinarySkills.frostSlideSpeed?.({...ordinaryActorView(actor),grounded},elapsed)||0;
+  return ordinarySkills.frostSlideSpeed?.(movementView(actor,grounded),elapsed)||0;
 }
 function emberPulseIndex(age){return age>=3.6?2:age>=2.4?1:age>=1.2?0:-1;}
 function updateCharacterDescription(){
@@ -519,7 +565,7 @@ function ordinaryReachable(event,actor){
   return map.collision.rayClear(event.x,y,event.z,actor.x,eye,actor.z)&&(event.type==='mend-seeds'||!smokeBlocks({x:event.x,y:y-1.45,z:event.z},actor));
 }
 const ordinaryAudioTime=event=>event.type==='echo-tag'?event.startedAt+event.flight:event.triggerAt;
-function allNopeDecoys(){return [...ordinarySkills.events(elapsed).filter(event=>event.type==='nope-decoy').map(event=>nopeWalkPose(event,elapsed)),...nopeDecoys.events(elapsed)];}
+function allNopeDecoys(events=ordinarySkills.events(elapsed)){return [...events.filter(event=>event.type==='nope-decoy').map(event=>nopeWalkPose(event,elapsed)),...nopeDecoys.events(elapsed)];}
 function decoyWalkPath(point,yaw){return planNopeWalk(point,yaw,(x,y,z)=>navigation.isWalkable(x,z,y)&&canStand(x,z,.36,y,1.96)&&Math.abs(getZoneFloor(x,z,y+1.7)-y)<.08&&map.collision.rayClear(x,y+.1,z,x,y+1.96,z));}
 function chooseNopeDecoyPoints(actor){
   const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -591,12 +637,12 @@ function updateOrdinarySkills(){
   if(ordinarySkills.capLocked(player.id,elapsed))aiming=false;
   if(!isGuest()){
     robotArmy.update(elapsed,match.round,[player,...bots],robotWorld());
-    const actors=[player,...bots],views=actors.map(actor=>{
+    const actors=[player,...bots],actorView=actor=>{
       if(!actor.remoteId)return ordinaryActorView(actor);
       const input=netInputs.get(actor.remoteId)?.input;
       return ordinaryActorView(input?{...actor,yaw:input.yaw,pitch:input.pitch}:actor);
-    });
-    for(const effect of ordinarySkills.update(views,elapsed,match.round,{reachable:ordinaryReachable,groundHeight:ordinaryGroundHeight,lanceGroundHeight:urchinGroundHeight,grenadeSweep:capGrenadeSweep,cameraSweep:(a,b,r)=>cameraSweep(map.collision,activeArenaBounds(),a,b,r,map.traffic,elapsed)})){
+    };
+    for(const effect of ordinarySkills.update(actors,elapsed,match.round,{actorView,reachable:ordinaryReachable,groundHeight:ordinaryGroundHeight,lanceGroundHeight:urchinGroundHeight,grenadeSweep:capGrenadeSweep,cameraSweep:(a,b,r)=>cameraSweep(map.collision,activeArenaBounds(),a,b,r,map.traffic,elapsed)})){
       const target=actors.find(actor=>actor.id===effect.targetId),source=actors.find(actor=>actor.id===effect.sourceId);
       if(effect.type==='renko-push'&&target?.alive&&source?.alive&&target.team!==source.team){beginCarMotion(target,{id:effect.eventId,phase:4,endsAt:elapsed+RENKO_SKILLS.launchDuration,vx:effect.vx,vz:effect.vz});burst(new THREE.Vector3(target.x,(target.y||0)+1,target.z),'#a9e6ff',12);}
       if(effect.type==='urchin-disarm-hit'){
@@ -655,40 +701,53 @@ function updateOrdinarySkills(){
 function renderOrdinarySkills(){
   capBankPreviewFX.update(getCapBankPreview());
   const live=match?.phase==='live',viewer=player.alive?player:spectatedBot;
-  // The grass, ember and frost effects each look one actor up in this list;
-  // build the ten snapshots once per frame instead of once per effect.
-  const actorViews=[player,...bots].map(ordinaryActorView);
+  // Personal effects only read their source. An empty effect list skips
+  // all per-actor support queries, even when the pause screen is visible.
+  const actors=[player,...bots],events=live?ordinarySkills.events(elapsed):[];
+  const actorViews=events.length?actors.filter(a=>events.some(e=>e.sourceId===a.id)).map(ordinaryActorView):[];
+  // Look up only actors an active effect attaches to. Share the result
+  // across effects in this render, including an occluded or missing actor.
+  let visibleById;
+  function findVisibleActor(id){
+    visibleById??=new Map();
+    if(!visibleById.has(id)){
+      const actor=actors.find(a=>a.id===id);
+      const visible=actor&&(actor.team===player.team||ordinarySkills.blindUntil(player.id,elapsed)<=elapsed&&visibleBetween(player,actor));
+      visibleById.set(id,visible?actor:undefined);
+    }
+    return visibleById.get(id);
+  }
   const robotAim=live&&mode==='play'&&player.alive&&player.kit.character==='ember'&&duckAim?emberPreview(duckAim):null;
   robotFX.update(robotArmy,elapsed,{active:live,viewer:viewer||player,aim:robotAim,visible:p=>rootPointVisible(viewer||player,p),sound:(type,p)=>sound(type,{entity:p,localOnly:true,originHeight:.4}),reducedMotion:reducedMotion.matches});
-  renderTrident(live,viewer||player);
-  preparedSkillFX.update(live?ordinarySkills.events(elapsed).filter(e=>e.type!=='urchin-gloom'):[],elapsed,{armedType:player.kit?.character==='urchin'&&duckAim==='e'?null:duckAim?(player.kit?.character==='cap'?capThrowType(duckAim,capGrenadeMode):preparedSkillType(player.kit?.character,duckAim)):null,character:player.kit?.character,active:live&&mode==='play'&&player.alive&&!netHostPaused&&!interactionHeld&&!busSeat()&&!carMotionActive(player),round:match?.round??0,reducedMotion:reducedMotion.matches,visible:(p,e)=>e.sourceId===player.id||ordinarySkills.blindUntil((viewer||player).id,elapsed)<=elapsed&&visibleBetween(viewer||player,p)});
+  renderTrident(live,viewer||player,events);
+  preparedSkillFX.update(live?events.filter(e=>e.type!=='urchin-gloom'):[],elapsed,{armedType:player.kit?.character==='urchin'&&duckAim==='e'?null:duckAim?(player.kit?.character==='cap'?capThrowType(duckAim,capGrenadeMode):preparedSkillType(player.kit?.character,duckAim)):null,character:player.kit?.character,active:live&&mode==='play'&&player.alive&&!netHostPaused&&!interactionHeld&&!busSeat()&&!carMotionActive(player),round:match?.round??0,reducedMotion:reducedMotion.matches,visible:(p,e)=>e.sourceId===player.id||ordinarySkills.blindUntil((viewer||player).id,elapsed)<=elapsed&&visibleBetween(viewer||player,p)});
   flashStatusFX.update(live&&['play','pause'].includes(mode)?bots:[],elapsed,{blindUntil:(id,now)=>Math.max(ordinarySkills.blindUntil(id,now),ordinarySkills.nearsightUntil(id,now)),viewerId:(viewer||player).id,reducedMotion:reducedMotion.matches,visible:actor=>ordinarySkills.blindUntil((viewer||player).id,elapsed)<=elapsed&&visibleBetween(viewer||player,actor)});
-  const spectacleEvents=live?[...ordinarySkills.events(elapsed),...teamAbilities.events(elapsed),...zoneAbilities.events(elapsed)]:[];
+  const spectacleEvents=live?[...events,...teamAbilities.events(elapsed),...zoneAbilities.events(elapsed)]:[];
   skillFeedback.observe(spectacleEvents,elapsed,player.id);skillFeedback.render(elapsed,{active:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
-  skillSpectacle.update(spectacleEvents,elapsed,{actors:[player,...bots],viewer:viewer||player,reducedMotion:reducedMotion.matches,bursts:live?robotArmy.effects():[],visible:p=>rootPointVisible(viewer||player,p)});
-  ordinaryFX.update(live?ordinarySkills.events(elapsed).filter(event=>event.type!=='nope-decoy'):[],elapsed,{viewer:viewer||player,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
-  nopeDecoyFX.update(live?allNopeDecoys():[],elapsed,{viewer:viewer||player,reducedMotion:reducedMotion.matches});
-  mendSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{viewer:viewer||player,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
-  iagnuSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{viewer:viewer||player,actors:[player,...bots],showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
-  rootSensorFX.update(live?ordinarySkills.events(elapsed):[],live?ordinarySkills.rootTracks((viewer||player).team,elapsed):[],elapsed,{groundHeight:ordinaryGroundHeight,reachable:ordinaryReachable,terrainRevision:map.collision.revision,visible:p=>rootPointVisible(viewer||player,p),reducedMotion:reducedMotion.matches});
-  grassSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{viewer:viewer||player,actors:actorViews,groundHeight:ordinaryGroundHeight,reachable:ordinaryReachable,terrainRevision:map.collision.revision,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
-  emberSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{viewer:viewer||player,actors:actorViews,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
-  renkoSkillFX.update(live?ordinarySkills.events(elapsed).filter(e=>!(e.type==='renko-drive'&&e.sourceId===player.id&&renkoDriveStopping(player))):[],elapsed,{actors:[player,...bots],visible:(p,e)=>e.sourceId===player.id||ordinarySkills.blindUntil((viewer||player).id,elapsed)<=elapsed&&visibleBetween(viewer||player,p)});
-  onnaraSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{actors:[player,...bots].filter(a=>a.team===player.team||ordinarySkills.blindUntil(player.id,elapsed)<=elapsed&&visibleBetween(player,a)),reducedMotion:reducedMotion.matches});
-  renderDisarm(ordinarySkills.events(elapsed),live,viewer);
-  urchinSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{externalProps:true,preview:live&&mode==='play'&&player.alive&&!netHostPaused&&!interactionHeld&&player.kit.character==='urchin'&&duckAim==='c'?urchinLancePreview():null,pulses:live?ordinarySkills.lancePulses(elapsed):[],groundHeight:urchinGroundHeight,reachable:ordinaryReachable,terrainRevision:map.collision.revision,visible:p=>rootPointVisible(viewer||player,p),reducedMotion:reducedMotion.matches,actors:[player,...bots].filter(a=>a.team===player.team||ordinarySkills.blindUntil(player.id,elapsed)<=elapsed&&visibleBetween(player,a))});
-  tideFX.update(live?ordinarySkills.events(elapsed):[],live?ordinarySkills.tideMarks(elapsed):[],[player,...bots],elapsed,{viewer:viewer||player,pulls:droppedWeapons.filter(d=>d.motion?.length===8&&elapsed>=d.motion[3]/1000+dropFlightDuration(d)-URCHIN_DISARM.pullDuration&&!dropSettled(d)).map(d=>dropFlight(d,elapsed)),aiming:live&&mode==='play'&&player.alive&&!netHostPaused&&!interactionHeld&&player.kit.character==='urchin'&&duckAim==='e'?urchinGloomPreview():null,showHand:live&&mode==='play'&&player.alive&&!netHostPaused&&!interactionHeld,visible:p=>rootPointVisible(viewer||player,p),wallClear:(a,b)=>map.collision.rayClear(a.x,a.y,a.z,b.x,b.y,b.z),reducedMotion:reducedMotion.matches});
-  capGrenadeFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{sweep:capGrenadeSweep,visible:p=>ordinarySkills.blindUntil((viewer||player).id,elapsed)<=elapsed&&visibleBetween(viewer||player,p)});
+  skillSpectacle.update(spectacleEvents,elapsed,{actors:actors,viewer:viewer||player,reducedMotion:reducedMotion.matches,bursts:live?robotArmy.effects():[],visible:p=>rootPointVisible(viewer||player,p)});
+  ordinaryFX.update(live?events.filter(event=>event.type!=='nope-decoy'):[],elapsed,{viewer:viewer||player,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
+  nopeDecoyFX.update(live?allNopeDecoys(events):[],elapsed,{viewer:viewer||player,reducedMotion:reducedMotion.matches});
+  mendSkillFX.update(events,elapsed,{viewer:viewer||player,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
+  iagnuSkillFX.update(events,elapsed,{viewer:viewer||player,actors:actors,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
+  rootSensorFX.update(events,live?ordinarySkills.rootTracks((viewer||player).team,elapsed):[],elapsed,{groundHeight:ordinaryGroundHeight,reachable:ordinaryReachable,terrainRevision:map.collision.revision,visible:p=>rootPointVisible(viewer||player,p),reducedMotion:reducedMotion.matches});
+  grassSkillFX.update(events,elapsed,{viewer:viewer||player,actors:actorViews,groundHeight:ordinaryGroundHeight,reachable:ordinaryReachable,terrainRevision:map.collision.revision,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
+  emberSkillFX.update(events,elapsed,{viewer:viewer||player,actors:actorViews,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
+  renkoSkillFX.update(live?events.filter(e=>!(e.type==='renko-drive'&&e.sourceId===player.id&&renkoDriveStopping(player))):[],elapsed,{actors:actors,visible:(p,e)=>e.sourceId===player.id||ordinarySkills.blindUntil((viewer||player).id,elapsed)<=elapsed&&visibleBetween(viewer||player,p)});
+  onnaraSkillFX.update(events,elapsed,{findActor:findVisibleActor,reducedMotion:reducedMotion.matches});
+  renderDisarm(events,live,viewer);
+  urchinSkillFX.update(events,elapsed,{externalProps:true,preview:live&&mode==='play'&&player.alive&&!netHostPaused&&!interactionHeld&&player.kit.character==='urchin'&&duckAim==='c'?urchinLancePreview():null,pulses:live?ordinarySkills.lancePulses(elapsed):[],groundHeight:urchinGroundHeight,reachable:ordinaryReachable,terrainRevision:map.collision.revision,visible:p=>rootPointVisible(viewer||player,p),reducedMotion:reducedMotion.matches,findActor:findVisibleActor});
+  tideFX.update(events,live?ordinarySkills.tideMarks(elapsed):[],actors,elapsed,{viewer:viewer||player,pulls:droppedWeapons.filter(d=>d.motion?.length===8&&elapsed>=d.motion[3]/1000+dropFlightDuration(d)-URCHIN_DISARM.pullDuration&&!dropSettled(d)).map(d=>dropFlight(d,elapsed)),aiming:live&&mode==='play'&&player.alive&&!netHostPaused&&!interactionHeld&&player.kit.character==='urchin'&&duckAim==='e'?urchinGloomPreview():null,showHand:live&&mode==='play'&&player.alive&&!netHostPaused&&!interactionHeld,visible:p=>rootPointVisible(viewer||player,p),wallClear:(a,b)=>map.collision.rayClear(a.x,a.y,a.z,b.x,b.y,b.z),reducedMotion:reducedMotion.matches});
+  capGrenadeFX.update(events,elapsed,{sweep:capGrenadeSweep,visible:p=>ordinarySkills.blindUntil((viewer||player).id,elapsed)<=elapsed&&visibleBetween(viewer||player,p)});
   capHitReveal.update(live&&mode==='play'&&player.alive&&ordinarySkills.blindUntil(player.id,elapsed)<=elapsed?bots.filter(a=>a.alive&&a.team!==player.team&&ordinarySkills.capRevealed(player.id,a.id,elapsed)):[]);
-  const capStatusEvents=live?ordinarySkills.events(elapsed).flatMap(e=>!isCapGrenade(e.type)?[e]:(e.hits||[]).filter(h=>h[1]>elapsed&&['cap-lens','cap-bank-grenade','cap-magazine-grenade'].includes(e.type)).map(h=>({...e,id:e.id+':'+h[0],type:{'cap-lens':'cap-lock','cap-bank-grenade':'cap-bank','cap-magazine-grenade':'cap-magazine'}[e.type],targetId:h[0],startedAt:e.triggerAt,endsAt:h[1]}))):[];
-  capSkillFX.update(capStatusEvents,elapsed,{actors:[player,...bots].filter(a=>a.team===player.team||ordinarySkills.blindUntil(player.id,elapsed)<=elapsed&&visibleBetween(player,a)),reducedMotion:reducedMotion.matches,hiddenActorId:viewer?.id});
-  japanSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{actors:[player,...bots].filter(a=>a.team===player.team||ordinarySkills.blindUntil(player.id,elapsed)<=elapsed&&visibleBetween(player,a))});
-  nobiSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{externalProps:true,showHand:false,reducedMotion:reducedMotion.matches,actors:[player,...bots].filter(a=>a.team===player.team||ordinarySkills.blindUntil(player.id,elapsed)<=elapsed&&visibleBetween(player,a))});
-  carSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{actors:[player,...bots],preview:live&&mode==='play'&&player.alive&&player.kit.character==='car'&&duckAim?carSkillTarget(player,duckAim):null});
-  catSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{actors:[player,...bots],preview:live&&mode==='play'&&player.alive&&player.kit.character==='cat'&&duckAim?{...(duckAim==='q'?catEnemyTarget(player):catDropTarget(player)),type:duckAim}:null});
-  duckSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{actors:[player,...bots],preview:live&&mode==='play'&&player.alive&&player.kit.character==='duck'&&duckAim?{...getDuckTarget(player,duckAim==='c'?'duck-pad':'duck-shield'),type:duckAim}:null});
-  frostSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{viewer:viewer||player,actors:actorViews,groundHeight:ordinaryGroundHeight,reachable:ordinaryReachable,terrainRevision:map.collision.revision,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
-  duelistSkillFX.update(live?ordinarySkills.events(elapsed):[],elapsed,{viewer:viewer||player,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
+  const capStatusEvents=live?events.flatMap(e=>!isCapGrenade(e.type)?[e]:(e.hits||[]).filter(h=>h[1]>elapsed&&['cap-lens','cap-bank-grenade','cap-magazine-grenade'].includes(e.type)).map(h=>({...e,id:e.id+':'+h[0],type:{'cap-lens':'cap-lock','cap-bank-grenade':'cap-bank','cap-magazine-grenade':'cap-magazine'}[e.type],targetId:h[0],startedAt:e.triggerAt,endsAt:h[1]}))):[];
+  capSkillFX.update(capStatusEvents,elapsed,{findActor:findVisibleActor,reducedMotion:reducedMotion.matches,hiddenActorId:viewer?.id});
+  japanSkillFX.update(events,elapsed,{findActor:findVisibleActor});
+  nobiSkillFX.update(events,elapsed,{externalProps:true,showHand:false,reducedMotion:reducedMotion.matches,findActor:findVisibleActor});
+  carSkillFX.update(events,elapsed,{actors:actors,preview:live&&mode==='play'&&player.alive&&player.kit.character==='car'&&duckAim?carSkillTarget(player,duckAim):null});
+  catSkillFX.update(events,elapsed,{actors:actors,preview:live&&mode==='play'&&player.alive&&player.kit.character==='cat'&&duckAim?{...(duckAim==='q'?catEnemyTarget(player):catDropTarget(player)),type:duckAim}:null});
+  duckSkillFX.update(events,elapsed,{actors:actors,preview:live&&mode==='play'&&player.alive&&player.kit.character==='duck'&&duckAim?{...getDuckTarget(player,duckAim==='c'?'duck-pad':'duck-shield'),type:duckAim}:null});
+  frostSkillFX.update(events,elapsed,{viewer:viewer||player,actors:actorViews,groundHeight:ordinaryGroundHeight,reachable:ordinaryReachable,terrainRevision:map.collision.revision,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
+  duelistSkillFX.update(events,elapsed,{viewer:viewer||player,showHand:live&&mode==='play'&&player.alive,reducedMotion:reducedMotion.matches});
   const nearRemaining=live&&viewer?.alive?Math.max(0,ordinarySkills.nearsightUntil(viewer.id,elapsed)-elapsed):0,nearOverlay=$('skill-nearsight-overlay');
   if(nearOverlay){setHidden(nearOverlay,!(nearRemaining>0&&mode==='play'));nearOverlay.style.opacity=String(Math.min(1,nearRemaining/.25));}
   const remaining=live&&viewer?.alive?Math.max(0,ordinarySkills.blindUntil(viewer.id,elapsed)-elapsed):0,overlay=$('skill-blind-overlay');
@@ -773,7 +832,21 @@ function renderWithDetonation(dt=0){
     // Last render gate also covers an asynchronous guest snapshot/equip and pause.
     const scopeActive=aiming&&!sniperCycleRemaining()&&player.alive&&weapon().scope&&!reloading&&!player.serviceReload&&!interactionHeld&&!busSeat()&&['play','pause'].includes(mode);
     if(scopeActive||victoryCamera.active)gun.visible=false;
-    renderer.render(scene,camera);
+    // Only the camera moves during the local menu fly-through. Rebuild on
+    // every arena change and resume dynamic actor shadows on the first tick.
+    const idle=mode==='menu'&&!onlinePlaying&&!detonationState&&!takeoverState;
+    // Keep moving shadows independent of the high refresh-rate aim loop.
+    const dynamic=!!graphics.renderer&&!idle;
+    sun.shadow.autoUpdate=!idle&&!dynamic;
+    const now=dynamic?performance.now():0;
+    if(menuShadowWorld!==map.world||dynamic&&(lastShadowTime<0||now-lastShadowTime>=1000/(graphics.economy?18:45)||detonationState)){
+      sun.shadow.needsUpdate=true;lastShadowTime=now;
+    }
+    menuShadowWorld=map.world;
+    if(idle)lastShadowTime=-1;
+    daylightSky.visible=!map.indoor&&scene.fog.far>=145;
+    drawMatch(renderer,scene,camera,map,bots);
+    lastDrawCalls=renderer.info?.render?.drawCalls??renderer.info?.render?.calls??0;
     renderOnnaraOrb();
   }finally{camera.position.copy(renderCameraPosition);camera.rotation.copy(renderCameraRotation);renderer.toneMappingExposure=exposure;}
 }
@@ -1222,25 +1295,21 @@ function playerShotHit(ray){
 function shotZone(hit,point=hit?.point,target=hit?.object.userData.bot){
   return hit?.hitZone||hit?.object.userData.hitZone||(hit?.object.userData.head?'head':point&&target&&point.y-(target.y||0)<.7?'leg':'body');
 }
-function makeBot(spawn,index,team='red',record=null) {
+function makeBot(spawn,index,team='red',record=null,previousVisual=null) {
   const bot={id:record?.id||`${team}-${index}`,team,record,x:spawn.x,z:spawn.z,y:Number.isFinite(spawn.y)?spawn.y:0,vy:0,hp:100,armor:record?.armor||0,alive:true,phase:Math.random()*6.28,fire:.18,index,flash:0,spawnX:spawn.x,spawnZ:spawn.z,path:[],pathTime:0,target:null,lastSeen:null,reactionUntil:0,flankComplete:false,plantPositionId:null,planting:false,defusing:false};
   const savedKit=record?.kit;
   bot.kit=typeof savedKit?.restore==='function'?savedKit:new DuelistKit({character:savedKit?.character||characterIds[index%characterIds.length]});
   if(savedKit&&typeof savedKit.restore!=='function')bot.kit.restore(savedKit);
   if(record&&(!record.memberId||record.netFallback)&&record.id!=='range-target')record.name=CHARACTER_DEFS[bot.kit.character].label;
-  const visual=createAgentModel(THREE,{bot,team,variant:index,character:bot.kit.character});
+  const visual=previousVisual?.rebindRound?.(bot)?previousVisual:createAgentModel(THREE,{bot,team,variant:index,character:bot.kit.character});
   Object.assign(bot,{visual,group:visual.group,meshes:visual.meshes,muzzle:visual.muzzle});
   const side=team===match?.attackerTeam?'attack':'defend';
   bot.group.rotation.y=(map.spawnYaw?.[side]??(side==='attack'?0:Math.PI))+Math.PI;
   bot.group.position.set(spawn.x,bot.y,spawn.z);botsGroup.add(bot.group);bots.push(bot);
   visual.update(0,{...agentEquipment(bot),time:elapsed,alive:bot.alive});
 }
-// Avatar geometry, painted textures and their shader programs are reference
-// counted: disposing the last model of a round destroys them, and the next
-// roster then rebuilds and recompiles everything (a long round-start stall,
-// then compile hitches when each enemy first comes into view). A round respawn
-// therefore passes retain=true, builds the new roster, and only then releases
-// the detached old models through releaseRetiredBots().
+// Detach outgoing models during respawn. Matching AI seats reclaim their
+// visuals; keep the rest alive through compilation so shared assets survive.
 function clearBots(retain=false) {
   const retired=bots.map(bot=>bot.visual);
   if(playerShotModel)retired.push(playerShotModel);
@@ -1265,9 +1334,13 @@ function releaseRetiredBots(retired,everything=false){
   // The first round of a match also walks the pooled (hidden) skill effects,
   // moving their first-use compilation from mid-fight to the buy phase.
   try{
-    renderer.compile(effectProgramAnchors,camera,scene);
-    if(everything)renderer.compile(scene,camera);
-    else if(bots.length)renderer.compile(botsGroup,camera,scene);
+    if(renderer.isWebGPURenderer){
+      if(everything)renderer.compileAsync(scene,camera).catch(e=>console.warn('Pipeline warmup',e));
+    }else{
+      renderer.compile(effectProgramAnchors,camera,scene);
+      if(everything)renderer.compile(scene,camera);
+      else if(bots.length)renderer.compile(botsGroup,camera,scene);
+    }
   }catch{}
   for(const visual of retired)visual.dispose();
 }
@@ -1285,7 +1358,10 @@ function spawnRound(reset=false) {
   resetDetonation();
   resetTakeover();
   resetTeamAbilities();
-  const retiredBots=clearBots(true);
+  // Only reuse the same AI seat in this match. Remote seats, range targets
+  // and unmatched models retain the normal disposal path.
+  const previousVisuals=new Map(bots.filter(b=>b.record&&!b.remoteId&&!b.record.memberId&&!b.rangeTarget).map(b=>[b.record,b.visual]));
+  const retiredBots=new Set(clearBots(true));
   try{
   clearDrops();
   syncSmokes([]);player.kit.resetRound({reset});player.dashTimer=0;player.dashVec=null;
@@ -1297,7 +1373,7 @@ function spawnRound(reset=false) {
   player.dash=1;player.scan=1;scanTime=0;roundWait=0;shotSequence=0;lastShot=-10;
   stepClock=0;
   targetSite=null;
-  updateBots.tactics||=createBotTactics({sites:map.sites,navigation,collision:map.collision,lanes:map.lanes,attackSpawn:map.teamSpawns.attack[0],defendSpawn:map.teamSpawns.defend[0],seed:updateBots.matchSeed||0});
+  updateBots.tactics||=createBotTactics({sites:map.sites,navigation,collision:map.collision,lanes:map.lanes,attackSpawn:map.teamSpawns.attack[0],defendSpawn:map.teamSpawns.defend[0],seed:updateBots.matchSeed||0,spreadRoutes:map.id==='trc'});
   updateBots.tactics.reset(match.round);
   for(const record of roster){
     if(record.id==='player')continue;
@@ -1310,8 +1386,11 @@ function spawnRound(reset=false) {
     const attack=record.team===match.attackerTeam;
     const points=attack?map.teamSpawns.attack:map.teamSpawns.defend;
     const index=Number(record.id.split('-')[1]);
-    makeBot(points[index],index,record.team,record);
-    const actor=bots[bots.length-1];if(record.memberId){actor.kit=record.kit;actor.remoteId=record.netFallback?null:record.memberId;actor.netYaw=actor.group.rotation.y-Math.PI;actor.netAmmo=(WEAPONS[record.primary||record.secondary]||WEAPONS.classic).mag;actor.netReserve=(WEAPONS[record.primary||record.secondary]||WEAPONS.classic).reserve;actor.netWeapon=record.primary||record.secondary;actor.lastNetShot=-10;actor.lastNetInput=elapsed;}
+    const prior=previousVisuals.get(record);
+    makeBot(points[index],index,record.team,record,prior);
+    const actor=bots[bots.length-1];
+    if(actor.visual===prior)retiredBots.delete(prior);
+    if(record.memberId){actor.kit=record.kit;actor.remoteId=record.netFallback?null:record.memberId;actor.netYaw=actor.group.rotation.y-Math.PI;actor.netAmmo=(WEAPONS[record.primary||record.secondary]||WEAPONS.classic).mag;actor.netReserve=(WEAPONS[record.primary||record.secondary]||WEAPONS.classic).reserve;actor.netWeapon=record.primary||record.secondary;actor.lastNetShot=-10;actor.lastNetInput=elapsed;}
   }
   }finally{releaseRetiredBots(retiredBots,reset);}
   equip(inventory.primary||inventory.secondary,true);setVisible('spectator-hint',false);setVisible('round-banner',false);
@@ -1371,17 +1450,29 @@ function requestLock() {
   };
   capture(true);
 }
+function currentArenaKey(){return map.variantId||map.id||'hashimoto';}
 function selectArena(id){
-  id=normalizeMapId(id);if((map.id||'hashimoto')===id){updateMapLabels();return;}
+  id=normalizeMapId(id);if(currentArenaKey()===id){updateMapLabels();return;}
   rangeControl.hide();resetDetonation();map.traffic?.reset();map.destruction?.reset();map.traversal?.reset();player.trcLadder=null;map.world?.removeFromParent();
-  if(!arenaCache.has(id))arenaCache.set(id,createMap(THREE,environment,id));
-  map=arenaCache.get(id);if(!map.bomberCollapse){map.bomberCollapse=createBuildingCollapse(THREE,map);scene.add(map.bomberCollapse.group);}environment.add(map.world);navigation=createNavigation({...map,bounds:map.combatBounds||map.bounds});updateBots.tactics=null;nopeDecoyTownCandidates=null;
+  if(!arenaCache.has(id))arenaCache.set(id,buildArena(id));
+  map=arenaCache.get(id);if(!map.bomberCollapse){map.bomberCollapse=createBuildingCollapse(THREE,map);scene.add(map.bomberCollapse.group);}environment.add(map.world);navigation=arenaNavigation(map,map.combatBounds||map.bounds);updateBots.tactics=null;nopeDecoyTownCandidates=null;
   environment.traverse(object=>{for(const material of Array.isArray(object.material)?object.material:[object.material])if(material?.map)material.map.anisotropy=textureFiltering;});
+  configureStageLighting();map.world.updateMatrixWorld(true);updateMapLabels();
+}
+function configureStageLighting(){
   hemisphere.intensity=map.renderLighting?.hemisphere??1.65;
-  sun.intensity=map.renderLighting?.sun??(map.indoor ? .45 : 3);sun.castShadow=!map.indoor;scene.background.set(map.indoor?'#35434a':'#8cbad7');scene.fog=new THREE.Fog(map.indoor?'#657875':'#b7d0dd',map.indoor?65:145,map.indoor?135:380);
-  const shadowSize=map.id==='trc'?2048:4096;
-  if(sun.shadow.mapSize.x!==shadowSize){sun.shadow.mapSize.set(shadowSize,shadowSize);sun.shadow.map?.dispose();sun.shadow.map=null;sun.shadow.needsUpdate=true;}
-  map.world.updateMatrixWorld(true);updateMapLabels();
+  menuShadowWorld=null;
+  daylightSky.visible=!map.indoor;
+  sun.intensity=map.renderLighting?.sun??(map.indoor ? .45 : 3);sun.castShadow=!map.indoor&&!map.rebuilt;scene.background.set(map.indoor?'#35434a':'#8cbad7');scene.fog=new THREE.Fog(map.indoor?'#657875':'#b7d0dd',map.indoor?65:145,map.indoor?135:380);
+  const shadowSize=graphics.economy?1536:map.id==='trc'?2048:graphics.renderer?3072:4096;
+  if(sun.shadow.mapSize.x!==shadowSize){sun.shadow.mapSize.set(shadowSize,shadowSize);if(!graphics.renderer){sun.shadow.map?.dispose();sun.shadow.map=null;}sun.shadow.needsUpdate=true;}
+  if(graphics.renderer){
+    const club=map.id==='womb',hall=map.id==='trc',east=map.id==='hirakata';
+    hemisphere.color.set(club?'#c4cbff':hall?'#e7f4ff':'#d6eaff');
+    hemisphere.groundColor.set(club?'#ac7394':hall?'#8f847a':'#9b8875');
+    sun.color.set(club?'#ffc6aa':east?'#ffe2bd':'#ffedd1');
+    renderer.toneMappingExposure=club?1.1:hall?1.025:east?1.09:1.05;
+  }
 }
 function activeArenaBounds(){return exploring&&!onlinePlaying?map.bounds:map.combatBounds||map.bounds;}
 function updateMapLabels(){
@@ -1397,8 +1488,14 @@ function updateMapLabels(){
   if($('map-floor-select')){const select=$('map-floor-select');select.replaceChildren();for(const floor of map.floors||[]){const option=document.createElement('option');option.value=String(floor.id);option.textContent=floor.name;select.append(option);}mapDisplayFloor=null;}
   if(map.id==='hirakata'&&map.layeredNavigation===true)copies['map-detail']='参考映像をもとに南北広場・2階改札前・南デッキ・公園をつないだマップです。対戦エリアは'+(viewBounds.maxX-viewBounds.minX)+'m × '+(viewBounds.maxZ-viewBounds.minZ)+'m。階段と通路で各エリアへ移動できます。';
   canvas.setAttribute('aria-label',name+'の3D競技マップ');$('large-minimap')?.setAttribute('aria-label',name+'の戦術マップ');
+  if(copies['menu-map-note'])copies['menu-map-note']=(map.variantId?'新版':'旧版')+' · '+graphics.backend+'  /  '+copies['menu-map-note'];
+  if(map.variantId)copies['map-title']=name+(map.rebuilt?' / REBUILD ・戦術マップ':' / STUDIO ・戦術マップ');
+  if(map.rebuilt)Object.assign(copies,{'map-detail':map.routeCopy,'menu-map-name':name,'character-preview-map':name,
+    'menu-map-note':'REBUILD  /  '+graphics.backend+(graphics.economy?'  ·  軽量設定':''),'hud-map-name':name,
+    'menu-coordinate-copy':'NEW LAYOUT / '+map.lanes.length+' ROUTES','map-coordinate-copy':'REBUILD / '+map.lanes.length+' ROUTES',
+    'map-route-copy':map.routeCopy});
   for(const[id,text]of Object.entries(copies))if($(id))$(id).textContent=text;
-  for(const id of ['map-select','online-map'])if($(id)&&(!online||id==='map-select'))$(id).value=map.id||'hashimoto';
+  for(const id of ['map-select','online-map'])if($(id)&&(!online||id==='map-select'))$(id).value=currentArenaKey();
   if($('start-subtitle'))$('start-subtitle').textContent=(['explore','range','plant','defuse'].includes($('match-format')?.value)?'PRACTICE IN ':'DEPLOY TO ')+short;
 }
 const busBreakAudioAt=new Map();
@@ -1413,7 +1510,12 @@ function busCanDrive(p,old,context){
  }
  // Check the full body and arena limits before demolition. A moving owned
  // bus may remove catalogued walls/roofs; unknown solids still stop it safely.
- for(const c of map.collision.query(p.x,p.z,5.6))if(!(smash&&destruction?.damageable.has(c))&&busHitsBox(p,c))return false;
+ for(const c of map.collision.query(p.x,p.z,5.6)){
+  if(smash&&destruction?.damageable.has(c)||!busHitsBox(p,c))continue;
+  // A clipped street corner can occupy a small fraction of its tile.
+  if(map.rebuilt&&c.polygon&&!busImpactPoint(p,null,[c]))continue;
+  return false;
+ }
  if(smash){
   const hit=destruction?.breakAt(p,old,elapsed),id=context.busId||'local';
   if(hit?.length&&elapsed-(busBreakAudioAt.get(id)??-Infinity)>=.75){
@@ -1500,7 +1602,7 @@ function startGame() {
   objectivePractice=['plant','defuse'].includes(selectedFormat)?{kind:selectedFormat,site:'A',completed:false,elapsed:0,duration:0}:null;
   exploring=selectedFormat==='explore'||!!rangeSession||!!objectivePractice;
   careerCoins.begin({eligible:!exploring,guest:isGuest(),soloSwift});
-  navigation=createNavigation({...map,bounds:activeArenaBounds()});updateBots.tactics=null;nopeDecoyTownCandidates=null;updateMapLabels();
+  navigation=arenaNavigation(map,activeArenaBounds());updateBots.tactics=null;nopeDecoyTownCandidates=null;updateMapLabels();
   match=new MatchRules({format:exploring?'standard':soloSwift?'swift':selectedFormat,startingSide:objectivePractice?(selectedFormat==='plant'?'attack':'defend'):$('starting-side')?.value||'attack'});
   // Local roster/reward mode only; online snapshots keep the existing swift format.
   match.soloSwift=soloSwift;
@@ -1563,7 +1665,7 @@ function backMenu({keepParty=false}={}) {
   updateFormatSummary();
   mode='menu';clearCombatInput();gun.visible=false;spikeModel.visible=false;setVisible('loading',false);clearDrops();resetDetonation();resetTakeover();resetTeamAbilities();
   rangeControl.hide();rangeSession=null;rangeRespawn=0;objectivePractice=null;exploring=false;
-  navigation=createNavigation({...map,bounds:activeArenaBounds()});updateBots.tactics=null;updateMapLabels();
+  navigation=arenaNavigation(map,activeArenaBounds());updateBots.tactics=null;updateMapLabels();
   clearBots();for(const id of ['hud','result','pause-menu','shop-overlay','scoreboard','map-overlay'])setVisible(id,false);setVisible('menu',true);buyBarrier.visible=false;
   if(document.pointerLockElement)document.exitPointerLock();
 }
@@ -1797,6 +1899,7 @@ function trcMotionSound(actor,dt,previous,quiet){
   if(actor.trcStepClock>.36){actor.trcStepClock=0;sound('duct-step',{entity:actor});}
 }
 function trcBotGoal(bot,fallback,attacking,siteId,spike){
+  if(map.rebuilt)return fallback;
   const slot=Number(bot.id.split('-').pop());
   if(match.roundTime<30||['planted','dropped'].includes(spike.status)||attacking&&slot!==3||!attacking&&![1,3].includes(slot))return fallback;
   const key=attacking?'attack'+siteId:'defend'+(slot===1?'A':'B');
@@ -1843,8 +1946,8 @@ function moveEntity(entity,dx,dz,r=.34,separatingOwner=null) {
       const followsFloor=entity===player||layeredMovement()?!entity.vy:!!entity.remoteId;
       // A movement substep may follow the slope it is already touching, even
       // during a dash, launch or jet. Entering its side from below still blocks.
-      const previousRamp=controlled?rampFloor(entity.x,entity.z,feet):null;
-      const touchesRamp=Math.abs((previousRamp??getZoneFloor(entity.x,entity.z,feet+.001))-feet)<=.035;
+      const previousRamp=controlled&&(!followsFloor||ramp!==null&&ramp<feet-.22)?rampFloor(entity.x,entity.z,feet):null;
+      const touchesRamp=!followsFloor&&Math.abs((previousRamp??getZoneFloor(entity.x,entity.z,feet+.001))-feet)<=.035;
       if(ramp!==null&&ramp>feet){
         if(ramp-feet>.22||!followsFloor&&!touchesRamp)return;
         feet=ramp;
@@ -2439,8 +2542,8 @@ function tridentActorFocus(actor){
  const spec=WEAPONS[urchinWeapon(actor)];
  return actor.alive&&tridentFocus(spec,actor===player?aiming:actor.netTarget?actor.netTarget.focus===true:actor.tridentAds===true)&&!ordinarySkills.capLocked(actor.id,elapsed);
 }
-function renderTrident(live,viewer){
- const events=live?ordinarySkills.events(elapsed).filter(e=>e.type==='urchin-trident'):[],items=[],seen=new Set();
+function renderTrident(live,viewer,ordinaryEvents){
+ const events=ordinaryEvents.filter(e=>e.type==='urchin-trident'),items=[],seen=new Set();
  for(const e of events){const actor=[player,...bots].find(a=>a.id===e.sourceId&&a.alive&&a.team===e.team);if(!actor)continue;seen.add(e.id);
   if(actor===player){let state=tridentAudio.get(e.id);if(!state){state={endsAt:e.endsAt,warned:false};tridentAudio.set(e.id,state);}if(!state.warned&&e.endsAt-elapsed<=URCHIN_TRIDENT.warning){state.warned=true;sound('urchin-trident-warning',{localOnly:true});}}
   const spec=WEAPONS[urchinWeapon(actor)];if(!spec?.mag)continue;const muzzle=actor===player?viewmodel.muzzle:actor.muzzle,point=new THREE.Vector3();if(!muzzle)continue;muzzle.getWorldPosition(point);
@@ -3419,7 +3522,11 @@ function prewarmBotRoutes(){
   if(!state||state.navigation!==navigation||state.round!==match.round||state.map!==map){
     const goals=map.sites.flatMap(site=>(site.plantPositions?.length?site.plantPositions:[site]).map(p=>({x:p.x,z:p.z,y:p.y??site.y??0})));
     const starts=[...(map.teamSpawns?.attack||[]),...(map.teamSpawns?.defend||[])];
-    prewarmBotRoutes.state={navigation,round:match.round,map,tick:0,queue:starts.flatMap(a=>goals.map(b=>[a,b]))};
+    const opening=map.id==='trc'?[
+      ...(map.teamSpawns.defend||[]).flatMap(a=>map.sites.map(b=>[a,b])),
+      ...(match.spike.status==='dropped'?(map.teamSpawns.attack||[]).map(a=>[a,{x:match.spike.x,y:match.spike.y||0,z:match.spike.z}]):[])
+    ]:[];
+    prewarmBotRoutes.state={navigation,round:match.round,map,tick:0,queue:opening.concat(starts.flatMap(a=>goals.map(b=>[a,b])))};
     return;
   }
   if(!state.queue.length||++state.tick%3)return;
@@ -3429,11 +3536,12 @@ function updateBots(dt){
   const cfg=levels.hard;
   if(!isGuest())navigation.updateTraffic?.(elapsed);
   if(!isGuest()&&match?.phase==='buy'&&map.layeredNavigation)prewarmBotRoutes();
+  if(!isGuest()&&match?.phase==='buy'&&map.id==='trc'&&!exploring&&!map.layeredNavigation)prewarmBotRoutes();
   const actors=[player,...bots];
   const robotUnits=robotArmy.units();
   const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
   const spike=match?.spike;
-  const tactics=updateBots.tactics||=createBotTactics({sites:map.sites,navigation,collision:map.collision,lanes:map.lanes,attackSpawn:map.teamSpawns.attack[0],defendSpawn:map.teamSpawns.defend[0],seed:updateBots.matchSeed||0});
+  const tactics=updateBots.tactics||=createBotTactics({sites:map.sites,navigation,collision:map.collision,lanes:map.lanes,attackSpawn:map.teamSpawns.attack[0],defendSpawn:map.teamSpawns.defend[0],seed:updateBots.matchSeed||0,spreadRoutes:map.id==='trc'});
   if(updateBots.shotgunNavigation!==navigation){updateBots.shotgunNavigation=navigation;updateBots.shotguns=createShotgunTactics({navigation,collision:map.collision});}
   let plan=null;
   // Share only sightings. A remembered enemy position never updates through a wall or smoke.
@@ -3541,7 +3649,7 @@ function updateBots(dt){
        (layeredMovement()&&Math.abs((bot.goal.y||0)-(safe.y||0))>1)||bot.pathIntent!==intent){
       bot.path=intent==='bus-escape'?[safe]:navigation.path(bot.x,bot.z,safe.x,safe.z,bot.y||0,safe.y||0,!!map.gates);bot.pathTime=.8+Math.random()*.15;bot.goal=safe;bot.pathIntent=intent;
     }
-    while(bot.path.length&&Math.hypot(bot.x-bot.path[0].x,bot.z-bot.path[0].z,layeredMovement()?(bot.y||0)-(bot.path[0].y||0):0)<(intent==='bus-escape'?.04:.22))bot.path.shift();
+    while(bot.path.length&&Math.hypot(bot.x-bot.path[0].x,bot.z-bot.path[0].z,layeredMovement()?(bot.y||0)-(bot.path[0].y||0):0)<(intent==='bus-escape'||bot.path[0].recoverOrigin ? .04 : map.rebuilt ? .06 : .22))bot.path.shift();
     const point=bot.path[0];if(!point)return false;
     if(point.gate)return useWombGate(bot);
     if(map.traversal){
@@ -3560,15 +3668,26 @@ function updateBots(dt){
     // urgent movement. Moving toward a path must never snap the body around.
     if(!bot.target)face(bot,bot.retakeWatch||{x:bot.x+dx,z:bot.z+dz});
     const moved=Math.hypot(bot.x-oldX,bot.z-oldZ)>.002;
-    if(!moved)bot.pathTime=0;
+    if(!moved){
+      bot.pathTime=0;
+      // A body can legally hug a corner just outside the planner's clearance.
+      // Walk back to the nearby origin used by the planner before retrying its
+      // first long leg. Never cross a wall, switch floors, or snap the actor.
+      if(step>.002&&!point.recoverOrigin&&intent!=='bus-escape'){
+        const y=bot.y||0,origin=navigation.nearest(bot.x,bot.z,y),d=origin?distance(bot,origin):0;
+        if(d>.04&&d<=1.5&&Math.abs((origin.y||0)-y)<=.19&&map.collision.segmentClear?.(bot.x,bot.z,origin.x,origin.z,.4,y,actorBodyHeight(bot))){
+          bot.path.unshift({...origin,recoverOrigin:true});bot.pathTime=.8;
+        }
+      }
+    }
     return moved;
   }
   function reloadCover(bot,enemy){
     let best=null,bestScore=Infinity;
     for(let index=0;index<8;index++){
-      const angle=index*Math.PI/4,point={x:bot.x+Math.sin(angle)*2.8,z:bot.z+Math.cos(angle)*2.8};
-      if(!navigation.clearSegment(bot.x,bot.z,point.x,point.z))continue;
-      const hidden=!map.collision.rayClear(enemy.x,(enemy.y||0)+1.45,enemy.z,point.x,1.45,point.z);
+      const angle=index*Math.PI/4,point={x:bot.x+Math.sin(angle)*2.8,y:bot.y||0,z:bot.z+Math.cos(angle)*2.8};
+      if(!navigation.clearSegment(bot.x,bot.z,point.x,point.z,point.y,point.y))continue;
+      const hidden=!map.collision.rayClear(enemy.x,(enemy.y||0)+1.45,enemy.z,point.x,point.y+1.45,point.z);
       const score=(hidden?-12:0)-distance(enemy,point)*.12;
       if(score<bestScore){best=point;bestScore=score;}
     }
@@ -3581,7 +3700,7 @@ function updateBots(dt){
     if(!bot.alive){
       if(!isGuest()&&!bot.carMotion&&bot.carFallUntil>elapsed&&!bot.trafficLaunch&&bot.vy)updateActorVertical(bot,dt,.4);
       if(isGuest()&&bot.netTarget){const t=1-Math.exp(-dt*15);bot.x=THREE.MathUtils.lerp(bot.x,bot.netTarget.x,t);bot.z=THREE.MathUtils.lerp(bot.z,bot.netTarget.z,t);bot.y=THREE.MathUtils.lerp(bot.y||0,bot.netTarget.y||0,t);bot.group.position.set(bot.x,bot.y,bot.z);}
-      bot.visual.update(dt,{...agentEquipment(bot),time:elapsed,moving:false,planting:false,defusing:false,firing:false,alive:false});
+      if(bot.group.visible||bot.death>0)bot.visual.update(dt,{...agentEquipment(bot),time:elapsed,moving:false,planting:false,defusing:false,firing:false,alive:false});
       if(bot.death>0){bot.death-=dt;if(bot.death<=0)bot.group.visible=false;}
       continue;
     }
@@ -3677,9 +3796,10 @@ function updateBots(dt){
     // A close threat interrupts starting an interaction; an ongoing plant or urgent retake commits.
     const committedPlant=spike.plantActor===bot.id&&spike.plantProgress>0;
     const committedDefuse=spike.defuseActor===bot.id&&spike.defuseProgress>0;
-    const trafficEscape=actorGrounded(bot)?navigation.trafficEscape?.(bot.x,bot.z,bot.y||0):null;
-    const interactPlant=!trafficEscape&&actorGrounded(bot)&&plantSite&&(enemyDistance>10||committedPlant||role?.urgent);
-    const canDefuse=!trafficEscape&&actorGrounded(bot)&&shouldDefuse&&(!spike.defuseActor||spike.defuseActor===bot.id);
+    const onFoot=!!(navigation.trafficEscape||plantSite||shouldDefuse)&&actorGrounded(bot);
+    const trafficEscape=onFoot?navigation.trafficEscape?.(bot.x,bot.z,bot.y||0):null;
+    const interactPlant=!trafficEscape&&onFoot&&plantSite&&(enemyDistance>10||committedPlant||role?.urgent);
+    const canDefuse=!trafficEscape&&onFoot&&shouldDefuse&&(!spike.defuseActor||spike.defuseActor===bot.id);
     const retake=tactics.defuseDecision?.(bot,elapsed,role,spike,{enemy,canWork:canDefuse,impaired:ordinarySkills.blindUntil(bot.id,elapsed)>elapsed||ordinarySkills.nearsightUntil?.(bot.id,elapsed)>elapsed});
     if(retake&&!retake.urgent){bot.retakeWatch=retake.watch;if(retake.hold)goal=null;else if(retake.goal)goal=retake.goal;}
     const interactDefuse=canDefuse&&(retake?retake.allow:enemyDistance>9||committedDefuse||role?.urgent);
@@ -4224,9 +4344,11 @@ function updateActorVertical(actor,dt,radius=.34){
 }
 function tickDuckPads(){
   if(match?.phase!=='live')return;
-  const actors=[player,...bots],pads=ordinarySkills.events(elapsed);
+  const pads=ordinarySkills.events(elapsed);
+  if(!pads.some(e=>e.type==='duck-pad'&&elapsed>=e.triggerAt))return;
+  const actors=[player,...bots];
   for(const actor of isGuest()?[player]:actors){
-    if(!actor.alive||actor.planting||actor.defusing||actor.trafficLaunch||carMotionActive(actor)||busSeat(actor)||!actorGrounded(actor))continue;
+    if(!actor.alive||actor.planting||actor.defusing||actor.trafficLaunch||carMotionActive(actor)||busSeat(actor))continue;
     const e=ordinarySkills.duckPad(ordinaryActorView(actor),elapsed,{groundHeight:ordinaryGroundHeight});
     if(!e||!actors.some(a=>a.id===e.sourceId&&a.alive&&a.team===e.team)||actor.duckPadAt===elapsed)continue;
     actor.duckPadAt=elapsed;actor.duckPadUntil=elapsed+4;actor.duckPadRound=match.round;actor.duckPadTeam=actor.team;actor.vy=DUCK_SKILLS.padVelocity;sound('duck-launch',{entity:actor,localOnly:true});
@@ -4450,8 +4572,9 @@ function updateRoom(room){
   if(!saving||room.status==='playing'){
     $('online-map').value=normalizeMapId(room.settings.mapId);$('online-format').value=room.settings.format;
   }
-  const roomMap=room.settings.mapId==='womb'?'WOMB / 4フロアクラブ':room.settings.mapId==='trc'?'TRC 同人音楽即売会':room.settings.mapId==='hirakata'?'枚方市駅 / 南北ロータリー':'橋本駅';
-  $('online-intro').textContent=saving?'マップと試合形式を保存しています…':`${roomMap} · ${room.settings.format==='standard'?'STANDARD / 13ラウンド先取':'SWIFT / 5ラウンド先取'}。最大10人、空き枠にはBOTが参加します。`;
+  const roomBase=room.settings.mapId?.replace(/-v[23]$/,'');
+  const roomMap=roomBase==='womb'?'WOMB / 4フロアクラブ':roomBase==='trc'?'TRC 同人音楽即売会':roomBase==='hirakata'?'枚方市駅 / 南北ロータリー':'橋本駅';
+  $('online-intro').textContent=saving?'マップと試合形式を保存しています…':`${roomMap} ${roomBase===room.settings.mapId?'旧版':room.settings.mapId.endsWith('-v3')?'再設計版':'Studio版'} · ${room.settings.format==='standard'?'STANDARD / 13ラウンド先取':'SWIFT / 5ラウンド先取'}。最大10人、空き枠にはBOTが参加します。`;
   if(room.status==='lobby'&&onlinePlaying){
     onlinePlaying=false;netHasSnapshot=false;netHostPaused=false;netActions=[];netInputs.clear();netApplied.clear();netParticipants.clear();netPositionHistory.clear();
     player.id='player';player.team='blue';backMenu({keepParty:true});
@@ -4496,7 +4619,7 @@ async function enterRoom(join=false){
   $('online-error').textContent='接続しています…';
   try{
     const name=$('online-name').value.trim(),code=normalizePartyCode($('online-code').value);
-    const session=await RoomClient.open(join?`/${encodeURIComponent(code)}/join`:'',{name,team:join?'red':'blue',...(!join?{mapId:map.id||'hashimoto',format:$('online-format').value}:{})});
+    const session=await RoomClient.open(join?`/${encodeURIComponent(code)}/join`:'',{name,team:join?'red':'blue',...(!join?{mapId:currentArenaKey(),format:$('online-format').value}:{})});
     online?.close();online=new RoomClient(session,{onRoom:updateRoom,onData:receiveNetPacket,onStatus:text=>{$('online-status').textContent=text;},onError:text=>{$('online-error').textContent=text;}});
     $('online-error').textContent='';setVisible('online-entry',false);setVisible('online-lobby',true);updateRoom(session);
     if(!join)await online.ready(true,'blue');
@@ -4528,7 +4651,7 @@ function receiveNetPacket(from,packet){
     const ack=netApplied.get(from)||0,actions=new Map();
     for(const action of [...(!changed?previous?.actions||[]:[]),...(Array.isArray(packet.actions)?packet.actions.slice(0,64):[])])if(action&&Number.isSafeInteger(action.seq)&&action.seq>ack&&action.seq<=ack+64&&!actions.has(action.seq))actions.set(action.seq,action);
     netInputs.set(from,{seq:packet.seq,connection,retiredConnections:[...retired].slice(-16),round:packet.round,input:packet.input&&typeof packet.input==='object'?packet.input:{},actions:[...actions.values()].sort((a,b)=>a.seq-b.seq),received:elapsed,receivedAt:Date.now()});
-  }else if(from===online.session.hostId&&packet.type==='snapshot'&&packet.seq>netLastSnapshot&&(packet.mapId||'hashimoto')===(map.id||'hashimoto')){netLastSnapshot=packet.seq;applyNetSnapshot(packet);}
+  }else if(from===online.session.hostId&&packet.type==='snapshot'&&packet.seq>netLastSnapshot&&(packet.mapId||'hashimoto')===(currentArenaKey())){netLastSnapshot=packet.seq;applyNetSnapshot(packet);}
 }
 function captureNetActor(actor){
   const local=actor===player,record=local?roster[0]:actor.record;
@@ -4565,7 +4688,7 @@ function applyNetPurchaseFeedback(packet,self,fresh,ack){
 }
 function applyNetSnapshot(packet){
   packet=unpackRobotEvents(packet);if(!packet)return;
-  if((packet.mapId||'hashimoto')!==(map.id||'hashimoto'))return;
+  if((packet.mapId||'hashimoto')!==(currentArenaKey()))return;
   if(!packet.rules||!Array.isArray(packet.actors)||packet.actors.length>10||!Array.isArray(packet.roster)||!Number.isFinite(packet.time))return;
   if(packet.actors.some(a=>!a||a.crouch!==undefined&&(!Number.isFinite(a.crouch)||a.crouch<0||a.crouch>1)))return;
   if(map.layeredNavigation===true&&packet.rules.spike?.y!==undefined&&!validLayeredHeight(packet.rules.spike.y))return;
@@ -4935,7 +5058,7 @@ function tickOnline(dt){
   if(online.host){
     const rules={format:match.format,startingSide:match.startingSide,round:match.round,score:{...match.score},phase:match.phase,phaseTime:match.phaseTime,roundTime:match.roundTime,winner:match.winner,lastRound:match.lastRound?{...match.lastRound}:null,spike:{...match.spike}};
     if(rules.lastRound&&match.phase!=='post')delete rules.lastRound.fullCombo;
-    const teamState=teamAbilities.snapshot(),packet={type:'snapshot',mapId:map.id||'hashimoto',seq:++netSequence,time:elapsed,paused:netHostPaused,...(map.traversal?{trcDoors:map.traversal.snapshot()}:{}),cues:serializeNetCues(),smokes:serializeSmokes(),drops:serializeDrops(),detonation:detonationState?{...detonationState}:null,takeover:takeoverState?{...takeoverState}:null,zoneAbilities:zoneAbilities.snapshot(),...(map.traffic?{busTransit:map.traffic.service.snapshot([player,...bots].map(a=>a.id)),...(map.destruction?.snapshot()?{busDamage:map.destruction.snapshot()}:{})}:{}),rules,roster:roster.map(r=>({...r,kit:r.kit?.snapshot()})),actors:[player,...bots].map(captureNetActor),acks:Object.fromEntries(netApplied),positionAcks:Object.fromEntries(bots.filter(b=>b.remoteId&&b.netPositionAck).map(b=>[b.remoteId,{...b.netPositionAck}]))};
+    const teamState=teamAbilities.snapshot(),packet={type:'snapshot',mapId:currentArenaKey(),seq:++netSequence,time:elapsed,paused:netHostPaused,...(map.traversal?{trcDoors:map.traversal.snapshot()}:{}),cues:serializeNetCues(),smokes:serializeSmokes(),drops:serializeDrops(),detonation:detonationState?{...detonationState}:null,takeover:takeoverState?{...takeoverState}:null,zoneAbilities:zoneAbilities.snapshot(),...(map.traffic?{busTransit:map.traffic.service.snapshot([player,...bots].map(a=>a.id)),...(map.destruction?.snapshot()?{busDamage:map.destruction.snapshot()}:{})}:{}),rules,roster:roster.map(r=>({...r,kit:r.kit?.snapshot()})),actors:[player,...bots].map(captureNetActor),acks:Object.fromEntries(netApplied),positionAcks:Object.fromEntries(bots.filter(b=>b.remoteId&&b.netPositionAck).map(b=>[b.remoteId,{...b.netPositionAck}]))};
     for(const team of ['blue','red']){let state={...packet,teamAbilities:{...teamState,pings:teamState.pings.filter(ping=>ping.observerTeam===team)},ordinarySkills:ordinarySkills.snapshot(team),robotArmy:robotArmy.snapshot(),nopeDecoys:nopeDecoys.snapshot(),nopePops:serializeNopePops()};if(match.phase==='buy'){const report=roundDamage.snapshot(team,match.round);if(report)state.damageReport=report;}if(state.robotArmy)state=packRobotEvents(state);if(state.robotArmy||state.damageReport||state.nopeDecoys||state.ordinarySkills.events.some(e=>['nope-decoy','urchin-gloom','urchin-disarm'].includes(e.type)||e.type==='onnara-hover'&&e.hop)||state.ordinarySkills.blinds.some(b=>b.eventId.startsWith('skill-urchin-gloom-'))||map.traffic||map.traversal||packet.actors.some(a=>a.crouch>0||a.kit?.renkoActive)||[player,...bots].some(carMotionActive)||match.phase==='post'||state.cues.some(c=>(['skill-hit','skill-heal','gun-hit'].includes(c.type)||isKillSoundCue(c.type))))state=fitTrafficSnapshot(state);if(state)online.send(state,{team});}
   }else if(netHasSnapshot){
     const ride=grassRideInput(player),seq=++netSequence,input={...(ordinarySkills.urchinTrident(player.id,elapsed)&&tridentActorFocus(player)?{focus:true}:{}),...(ride?{ride}:{}),...(match.phase==='match'?{matchFinished:true}:{}),...(map.traversal?{climb:mode==='play'?Math.sign((keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0)-touchMove.y):0}:{}),...(player.kit?.character==='renko'&&player.renkoJetHeld===true&&mode==='play'?{jet:true}:{}),x:player.x,z:player.z,y:player.y,yaw:player.yaw,pitch:player.pitch,crouch:player.crouch,quiet:keys.has('ShiftLeft')||keys.has('ShiftRight'),interact:mode==='play'&&interactionHeld,...(busDriving()?{bus:busControls(player.id)}:{})};
@@ -5054,7 +5177,7 @@ function mouseLook(event){
   const dy=axisDelta(next.y-previous.y,event.movementY,'relativeMatchesY');
   look(dx,dy);
 }
-function resize(){resetMouseLook();renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+function resize(){resetMouseLook();resolutionBudget?.resize(innerWidth,innerHeight,devicePixelRatio);renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
 window.addEventListener('resize',resize);resize();
 document.addEventListener('fullscreenchange',()=>{resetMouseLook();keyboardProtection.synchronize();});
 document.addEventListener('pointerlockchange',()=>{
@@ -5172,13 +5295,13 @@ function updateFormatSummary(){
 $('match-format')?.addEventListener('change',updateFormatSummary);updateFormatSummary();
 $('fullscreen').addEventListener('click',async()=>{try{if(document.fullscreenElement){keyboardProtection.release();await document.exitFullscreen();}else{const state=await keyboardProtection.enable();if(state==='unavailable')showMessage('全画面のキー保護を使えません','しゃがみは V 長押しで操作できます',3);}}catch{showMessage('FULLSCREEN','このブラウザでは全画面に切り替えられません',2);}});
 $('keyboard-protect')?.addEventListener('click',()=>keyboardProtection.enable());
-function saveSettings(){try{localStorage.setItem('hashimoto-settings',JSON.stringify({mapId:map.id||'hashimoto',sensitivity,volume,victoryMusicEnabled,victoryMusicVolume,victoryMusicTrack:victoryMusic.trackId(),victoryMusicTrackVersion:2,lookVersion:2,character:selectedCharacter()}));}catch{}}
+function saveSettings(){try{localStorage.setItem('hashimoto-settings',JSON.stringify({mapId:currentArenaKey(),sensitivity,volume,victoryMusicEnabled,victoryMusicVolume,victoryMusicTrack:victoryMusic.trackId(),victoryMusicTrackVersion:2,lookVersion:2,character:selectedCharacter()}));}catch{}}
 for(const id of ['agent-select','online-agent'])if($(id)){$(id).value=normalizeCharacter(settings.character);$(id).addEventListener('change',e=>{const value=normalizeCharacter(e.target.value);for(const other of ['agent-select','online-agent'])if($(other))$(other).value=value;updateCharacterDescription();saveSettings();});}
 updateCharacterDescription();
 function updateSensitivityLabel(){if($('sensitivity-value'))$('sensitivity-value').textContent=sensitivity.toFixed(2);}
 if($('map-select'))$('map-select').addEventListener('change',e=>{if(mode!=='menu'||onlinePlaying)return;selectArena(e.target.value);updateFormatSummary();saveSettings();});
-const launchParams=typeof location!=='undefined'?new URLSearchParams(location.search):{get:()=>null};
-selectArena(launchParams.get('map')||settings.mapId);
+const launchParams=renderExperiments;
+configureStageLighting();updateMapLabels();
 if(launchParams.get('practice')==='1'&&$('match-format')){$('match-format').value='explore';updateFormatSummary();}
 if($('sensitivity')){$('sensitivity').value=sensitivity;$('sensitivity').addEventListener('input',e=>{const value=Number(e.target.value);if(Number.isFinite(value))sensitivity=clamp(value,.05,1.5);updateSensitivityLabel();saveSettings();});updateSensitivityLabel();}
 if($('volume')){$('volume').value=volume;$('volume').addEventListener('input',e=>{volume=Number(e.target.value);syncVictoryMusic();saveSettings();});}
@@ -5226,13 +5349,16 @@ const frameDiagnostics=mouseInputTrace?{rows:[],next:0,count:0}:null;
 function frame(now){
   const frameStart=frameDiagnostics?performance.now():0;
   const frameInterval=frameDiagnostics?Math.max(0,now-previous):0;
-  requestAnimationFrame(frame);const dt=Math.min(Math.max(0,(now-previous)/1000),.25);previous=now;
+  requestAnimationFrame(frame);
+  if(resolutionBudget&&mode==='menu'&&!onlinePlaying&&!online&&now-previous<32)return;
+  const dt=Math.min(Math.max(0,(now-previous)/1000),.25);previous=now;
   if(mode==='menu'){
     menuT+=dt;const overview=map.menuCamera||{position:[-15,9,-86],target:[30,8,-20]};camera.position.set(overview.position[0]+Math.sin(menuT*.09)*1.2,overview.position[1],overview.position[2]);camera.lookAt(...overview.target);
   }else if(!netHostPaused&&(['play','shop','map','score'].includes(mode)||onlinePlaying&&mode==='pause')){
     let remaining=dt;
     while(remaining>1e-8&&(['play','shop','map','score'].includes(mode)||onlinePlaying&&mode==='pause')){const step=Math.min(remaining,.05);updatePlay(step);remaining-=step;}
   }
+  if(resolutionBudget&&mode==='play')resolutionBudget.sample(dt);
   tickOnline(dt);
   if(veilPlacement&&!veilPlacementCurrent()){clearVeilPlacement();if(mode==='map')resumeGame();}
   updateVictoryCamera(dt);
@@ -5242,10 +5368,11 @@ function frame(now){
     if(effect.life<=0){effectsGroup.remove(effect.object);effect.object.geometry.dispose();effect.object.material.dispose();effects.splice(i,1);}else effect.object.material.opacity=Math.min(1,effect.life/effect.max);
   }
   miniTick+=dt;if(miniTick>.1&&['play','shop','map','score'].includes(mode)){drawMinimap($('minimap'));if(mode==='map')drawMinimap($('large-minimap'),true);miniTick=0;}
-  syncDeathUI();const renderStart=frameDiagnostics?performance.now():0;renderWithDetonation(dt);
+  syncDeathUI();map.updateVenueDisplay?.(reducedMotion.matches?0:now*.001);
+  const renderStart=frameDiagnostics?performance.now():0;renderWithDetonation(dt);
   if(frameDiagnostics){const f=frameDiagnostics;f.rows[f.next]=[frameInterval,renderStart-frameStart,performance.now()-renderStart];f.next=(f.next+1)%180;
     if(++f.count%60===0){const percentile=(k,p)=>{const a=f.rows.map(r=>r[k]).sort((a,b)=>a-b);return +a[Math.floor((a.length-1)*p)].toFixed(2);};
-      const output=$('frame-diagnostics');if(output)output.textContent=JSON.stringify({map:map.id,mode,samples:f.rows.length,intervalMedianMs:percentile(0,.5),intervalP95Ms:percentile(0,.95),updateP95Ms:percentile(1,.95),renderSubmissionP95Ms:percentile(2,.95),shadowSize:sun.shadow.mapSize.x,bake:!!(map.lightingStudy?.enabled&&map.lightingStudy?.ready),mouseEventSource,lowLatencyCanvas,hudVignette:renderExperiments.get('hudVignette')!=='0'});
+      const output=$('frame-diagnostics');if(output)output.textContent=JSON.stringify({map:currentArenaKey(),mode,samples:f.rows.length,intervalMedianMs:percentile(0,.5),intervalP95Ms:percentile(0,.95),updateP95Ms:percentile(1,.95),renderSubmissionP95Ms:percentile(2,.95),shadowSize:sun.shadow.mapSize.x,bake:!!(map.lightingStudy?.enabled&&map.lightingStudy?.ready),mouseEventSource,lowLatencyCanvas,backend:graphics.backend,drawCalls:lastDrawCalls,hudVignette:renderExperiments.get('hudVignette')!=='0'});
     }
   }
 }
@@ -5253,5 +5380,5 @@ $('loading-text').textContent='HASHIMOTO / 駅前アリーナ、ロード完了'
 setVisible('loading',false);requestAnimationFrame(frame);
 
 // A read-only snapshot allows reproducible smoke checks without exposing mutation hooks.
-window.hashimotoGame={snapshot:()=>({mode,exploring,round:match?.round||1,phase:match?.phase,side:match?.side,score:match?{...match.score}:null,credits:match?.credits,hp:player.hp,armor:player.armor,alive:player.alive,weapon:inventory.active,ammo:player.ammo,reserve:player.reserve,kills:totalKills,remaining:aliveCount('red'),allies:aliveCount('blue'),spike:match?{...match.spike}:null,player:{x:player.x,y:player.y,z:player.z},mapId:map.id||'hashimoto',buses:map.traffic?.poses(elapsed)||[],time:timeLeft,colliders:map.colliders.length,city:map.stats,renderCalls:renderer.info.render.calls,webgl:!!renderer.getContext()})};
+window.hashimotoGame={snapshot:()=>({mode,exploring,round:match?.round||1,phase:match?.phase,side:match?.side,score:match?{...match.score}:null,credits:match?.credits,hp:player.hp,armor:player.armor,alive:player.alive,weapon:inventory.active,ammo:player.ammo,reserve:player.reserve,kills:totalKills,remaining:aliveCount('red'),allies:aliveCount('blue'),spike:match?{...match.spike}:null,player:{x:player.x,y:player.y,z:player.z},mapId:currentArenaKey(),buses:map.traffic?.poses(elapsed)||[],time:timeLeft,colliders:map.colliders.length,city:map.stats,renderCalls:lastDrawCalls,backend:graphics.backend,profile:graphics.economy?'fast':'high',resolutionScale:renderer.getPixelRatio?.(),fastAtlas:!!map.lightingStudy?.fast,webgl:graphics.backend!=='WebGPU'})};
 

@@ -27,13 +27,23 @@ async function main(){
    measured.push({map:id,preparationGap:gap(areas.attack,areas.defend),minimumSpawnDistance:distance});
   }
  });
- check('station barriers keep full three-lane width, but exclude old forward positions and opening long shot',()=>{
+ check('station barriers cover the intended concourse or raised deck and exclude forward positions',()=>{
   for(const id of ['hashimoto','hirakata']){
    setup(id);
+   if(id==='hirakata'){
+     // The original Hirakata start is on the south deck at +6.4m.
+     for(const x of [5.41,8,10.59]){
+       h.sandbox.x=x;
+       assert.ok(h.run('buyAreaContains(map.buyAreas.attack,x,81,.4)&&buyAreaContains(map.buyAreas.defend,x,-114,.4)'));
+       assert.equal(h.run('buyAreaContains(map.buyAreas.attack,x,50,.4)||buyAreaContains(map.buyAreas.defend,x,-50,.4)'),false);
+     }
+     assert.ok(h.run('map.teamSpawns.attack.every(a=>a.y===6.4&&map.teamSpawns.defend.every(d=>!map.collision.rayClear(a.x,a.y+1.45,a.z,d.x,1.45,d.z)))'));
+   }else{
    for(const x of [-65,0,65]){h.sandbox.x=x;assert.ok(h.run('buyAreaContains(map.buyAreas.attack,x,50,.4)&&buyAreaContains(map.buyAreas.defend,x,-50,.4)'));assert.equal(h.run('buyAreaContains(map.buyAreas.attack,x,20,.4)||buyAreaContains(map.buyAreas.defend,x,-5,.4)'),false);}
    assert.equal(h.run('map.collision.rayClear(65,1.45,map.buyAreas.attack.minZ+.4,65,1.45,map.buyAreas.defend.maxZ-.4)'),false);
+   }
    assert.equal(h.run('buyBarrier.geometry.getAttribute("position").count'),24);
-   assert.equal(h.run('buyBarrier.position.y'),0);
+   assert.equal(h.run('buyBarrier.position.y'),id==='hirakata'?6.4:0);
   }
  });
  check('10 slots, both starting sides, next rounds, halftime and overtime reset inside the correct area',()=>{
@@ -75,7 +85,8 @@ async function main(){
    // An open, collision-free probe retains the actual map's preparation geometry.
    h.run(`map.colliders=[];map.collision=createCollisionIndex([]);map.ramps=[];map.traffic=null;map.traversal=null;
     var area=map.buyAreas[ownSide()],sign=ownSide()==='attack'?-1:1;
-    player.x=area.x;player.z=Number.isFinite(area.minZ)?(sign<0?area.minZ+.34:area.maxZ-.34):area.z+sign*(area.radius-.34);
+    player.x=area.x??(area.minX+area.maxX)/2;player.z=Number.isFinite(area.minZ)?(sign<0?area.minZ+.34:area.maxZ-.34):area.z+sign*(area.radius-.34);
+    if(!Number.isFinite(player.x+player.z))throw Error('Invalid buy probe');
     var before=player.z;for(var i=0;i<hz;i++)moveEntity(player,0,sign*8.05/hz);
     var remote=bots.find(b=>b.team===player.team);remote.remoteId='guest';remote.x=player.x;remote.z=before;remote.y=0;
     netInputs.set('guest',{seq:1,connection:'spawn',round:match.round,received:elapsed,input:{x:remote.x,z:before+sign*10,y:0},actions:[]});

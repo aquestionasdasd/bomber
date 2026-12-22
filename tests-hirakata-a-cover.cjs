@@ -4,10 +4,10 @@ const assert=require('node:assert/strict'),path=require('node:path');
 const{pathToFileURL}=require('node:url');
 
 const EXPECTED_COVER=[
- {id:'A_cover_west',x:-31,z:20.7,w:1.5,d:3.2,h:2.05,style:'cabinet'},
- {id:'A_cover_east',x:-17,z:20.3,w:1.5,d:3.2,h:2.05,style:'cabinet'},
- {id:'A_cover_south_west',x:-27.2,z:25.6,w:3.2,d:1,h:1.4,style:'planter'},
- {id:'A_cover_south_east',x:-20.6,z:25.6,w:2.6,d:1,h:1.4,style:'planter'},
+ {id:'A_cover_west',x:-31,z:20.35,w:1.8,d:3.9,h:2.05,style:'cabinet'},
+ {id:'A_cover_east',x:-17.6,z:21.2,w:1.65,d:3.4,h:2.05,style:'cabinet'},
+ {id:'A_cover_south_west',x:-27.6,z:25.4,w:3.8,d:1.4,h:1.4,style:'planter'},
+ {id:'A_cover_south_east',x:-20.5,z:24.4,w:3,d:1.4,h:1.4,style:'planter'},
 ];
 // Existing 35 full-model module bits, before the A cover addition. Reordering
 // these would reinterpret a saved/remote demolition mask as another building.

@@ -8,7 +8,17 @@ async function main({mutate=s=>s,only=()=>true,measure=false}={}){
  function setup(h=flat,{timer=35,away=0,contact=false,actual=false,mapId='hashimoto',siteId='A'}={}){
   h.run('ordinarySkills.blindUntil=defuseTestBlind');base(h,{timer,roundTime:90,points:0,mapId,siteId});h.sandbox.cfg2={away,contact,actual};
   h.run(`worker.kit=new DuelistKit({character:'mend'});worker.record.kit=worker.kit;worker.kit.smoke=worker.kit.updraft=worker.kit.dash=worker.kit.ultPoints=0;player.x=65;player.z=65;worker.fire=999;worker.think=0;worker.target=null;worker.group.rotation.y=0;worker.z+=cfg2.away;
-   if(cfg2.actual&&cfg2.away){var points=[];for(let i=0;i<16;i++){var a=i*Math.PI/8,p=navigation.nearest(point.x+Math.sin(a)*cfg2.away,point.z+Math.cos(a)*cfg2.away,0);if(p&&Math.abs(p.y||0)<.05&&navigation.path(p.x,p.z,point.x,point.z).length)points.push(p);}if(!points.length)throw Error('No reachable real retake');worker.x=points[0].x;worker.z=points[0].z;}
+   // On a multistorey site the start, destination and simulated actor must
+   // use the same elevation. A street directly below an awning is a different route.
+   if(cfg2.actual&&cfg2.away){
+    var points=[],floorY=point.y||0;
+    for(let i=0;i<16;i++){
+     var a=i*Math.PI/8,p=navigation.nearest(point.x+Math.sin(a)*cfg2.away,point.z+Math.cos(a)*cfg2.away,floorY);
+     if(p&&Math.abs((p.y||0)-floorY)<.05&&navigation.path(p.x,p.z,point.x,point.z,p.y||0,floorY).length)points.push(p);
+    }
+    if(!points.length)throw Error('No reachable real retake');
+    worker.x=points[0].x;worker.z=points[0].z;worker.y=points[0].y||0;
+   }
    var starts=[],cancels=[],decisions=[],rawWork=match.interactDefuse.bind(match),rawCancel=match.cancelDefuse.bind(match),prevYaw=worker.group.rotation.y,maxTurn=0,frames=0;
    match.interactDefuse=function(dt,o){const before=match.spike.defuseActor,r=rawWork(dt,o);if(o.actorId===worker.id&&before!==worker.id&&match.spike.defuseActor===worker.id)starts.push(elapsed);return r;};
    match.cancelDefuse=function(id){if(id===worker.id&&match.spike.defuseActor===id)cancels.push({at:elapsed,progress:match.spike.defuseProgress});return rawCancel(id);};

@@ -126,6 +126,21 @@ async function main(){
   assert.equal(v.run('match.phase'),'buy');assert.equal(v.run('prewarmBotRoutes.state.queue.length'),0,'queue consumed during buy');
   assert.equal(v.run('JSON.stringify(bots.map(a=>[a.x,a.y,a.z]))'),v.run('JSON.stringify(JSON.parse(before).slice(1))'),'CPU bodies unchanged by prewarm');
  });
+ await check('a BOT hugging the north bus fence walks back onto its route without clipping or replanning every frame',()=>{
+  const v=harness({realMap:true}),original=Math.random;let state=7;
+  try{
+   Math.random=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+   const result=copy(v.run(`(()=>{let seed=7;Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    $('map-select').value='hirakata';$('agent-select').value='nope';$('match-format').value='standard';startGame();startRound();
+    const near=(x,z)=>Math.hypot(x-15.3463,z+77.2849)<.4,bot=bots.find(b=>b.id==='red-3'),path=navigation.path;
+    let visits=0,stay=0,longest=0,searches=0,clear=true,step=0;
+    navigation.path=(ax,az,...rest)=>{if(near(ax,az))searches++;return path(ax,az,...rest);};
+    for(let i=0;i<930;i++){const x=bot.x,z=bot.z;updatePlay(1/60);if(!near(x,z)){stay=0;continue;}
+     visits++;longest=Math.max(longest,++stay);clear&&=canStand(bot.x,bot.z,.4,bot.y);step=Math.max(step,Math.hypot(bot.x-x,bot.z-z));}
+    return {visits,longest,searches,clear,step};})()`));
+   assert.ok(result.visits>0&&result.longest<60,JSON.stringify(result));assert.ok(result.searches<12,JSON.stringify(result));assert.ok(result.clear&&result.step<.1,JSON.stringify(result));
+  }finally{Math.random=original;}
+ });
  console.log(JSON.stringify({groups,audio:false,browser:false,scope:'real Hirakata map VM + grid fixtures; deterministic shapes/counts, no wall-clock thresholds'}));
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

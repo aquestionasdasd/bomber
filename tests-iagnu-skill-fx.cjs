@@ -5,6 +5,7 @@ const {pathToFileURL}=require('node:url');
 async function main(){
   const started=process.hrtime.bigint(),load=file=>import(pathToFileURL(path.join(__dirname,'public',file)).href);
   const [THREE,{createIagnuSkillFX},{createCharacterSkills,skillProjectilePosition},{IAGNU_SKILLS}]=await Promise.all([load('vendor/three.module.js'),load('iagnu-skill-fx.js'),load('character-skills.js'),load('abilities.js')]);
+  const {throwGravity}=await load('skill-throw.js');
   const owner={id:'caster',team:'blue',x:0,y:0,z:0,hp:100,alive:true,yaw:0};
   function events(){const engine=createCharacterSkills();return [engine.cast('echo-tag',owner,{x:6,y:.12,z:-8},0,1),engine.cast('echo-glint',owner,{x:4,y:1.6,z:-8},0,1),engine.cast('echo-kerning',owner,{x:0,y:0,z:0},0,1)];}
   const pool=(fx,token)=>{const mesh=fx.group.children.find(node=>node.name.includes(token));assert.ok(mesh,token);return mesh;};
@@ -24,10 +25,12 @@ async function main(){
       fx.update(data,now,{actors:[owner]});
       for(const [mesh,event]of [[pool(fx,'serif I'),data[0]],[pool(fx,'serif A'),data[1]]]){assert.equal(mesh.count,1);const actual=pose(mesh).p,expected=skillProjectilePosition(event,now);close(actual.x,expected.x);close(actual.y,expected.y);close(actual.z,expected.z);}
     }
-    close(skillProjectilePosition(data[0],.275).y,(1.7+.12)/2+.8);
-    fx.update([data[0]],.55);close(pose(pool(fx,'serif I')).p.y,.12);assert.equal(pool(fx,'ground baselines').count,24);
+    for(const e of data.slice(0,2)){
+      close(skillProjectilePosition(e,e.flight/2).y,(e.fromY+e.y)/2+throwGravity(e.type)*e.flight**2/8);
+    }
+    fx.update([data[0]],data[0].flight);close(pose(pool(fx,'serif I')).p.y,.12);assert.equal(pool(fx,'ground baselines').count,24);
     const inactive=pool(fx,'ground baselines').geometry.attributes.iagnuOpacity.array[0];
-    fx.update([data[0]],1.05);assert.ok(pool(fx,'ground baselines').geometry.attributes.iagnuOpacity.array[0]>inactive,'Arming changes the grounded cue rather than extending flight');
+    fx.update([data[0]],data[0].triggerAt);assert.ok(pool(fx,'ground baselines').geometry.attributes.iagnuOpacity.array[0]>inactive,'Arming changes the grounded cue rather than extending flight');
     close(pose(pool(fx,'ground baselines')).p.y,.085);close(pose(pool(fx,'serif I')).p.x,6);
     fx.update([data[0]],data[0].endsAt);assert.equal(fx.group.visible,false);assert.ok(fx.group.children.every(mesh=>mesh.count===0));fx.dispose();
   });
@@ -38,8 +41,8 @@ async function main(){
     fx.update([tag],1.05);assert.equal(pool(fx,'serif I').count,1);
     const detected=engine.update([owner,enemy],1.05,1,{reachable:()=>true});assert.equal(detected.filter(effect=>effect.type==='detect').length,1);
     fx.update(engine.events(1.05),1.05);assert.equal(pool(fx,'serif I').count,0);assert.equal(fx.group.visible,false);
-    fx.update([data[1]],.5);assert.equal(pool(fx,'serif A').count,1);assert.equal(pool(fx,'ground baselines').count,8);close(pose(pool(fx,'serif A')).p.y,1.6);
-    fx.update([data[1]],.899);finite(fx,camera);fx.update([data[1]],.9);assert.equal(fx.group.visible,false);fx.dispose();
+    const landing=data[1].flight;fx.update([data[1]],landing);assert.equal(pool(fx,'serif A').count,1);assert.equal(pool(fx,'ground baselines').count,8);close(pose(pool(fx,'serif A')).p.y,1.6);
+    fx.update([data[1]],landing+.399);finite(fx,camera);fx.update([data[1]],landing+.4);assert.equal(fx.group.visible,false);fx.dispose();
   });
 
   test('kerning follows only its living same-team source feet and never moves camera or actors',()=>{

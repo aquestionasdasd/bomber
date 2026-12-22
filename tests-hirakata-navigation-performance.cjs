@@ -46,5 +46,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.ok(!suffix.some(v=>Math.hypot(v.x-p.x,v.z-p.z)<.01),'consumed corner must not reappear in the suffix');
  }
  console.log('PASS route suffix follows progress beyond corners without returning consumed waypoints');
- console.log('PASS 3 deterministic performance/collision groups; no wall-clock pass threshold, browser or audio');
+ {
+  const wall={minX:-2,maxX:2,minZ:-6,maxZ:6,height:3},colliders=[wall];
+  const collision=createCollisionIndex(colliders),blocked=collision.blocked;
+  let visits=0;
+  collision.blocked=(...args)=>{visits++;return blocked(...args);};
+  const bounds={minX:-108,maxX:108,minZ:-108,maxZ:108};
+  const grid=createGridNavigation({bounds,colliders,collision,navigationFields:true});
+  const route=x=>{
+   const points=grid.path(x,0,9,0);
+   let prev={x,z:0};
+   for(const next of points){
+    assert.ok(grid.clearSegment(prev.x,prev.z,next.x,next.z));
+    prev=next;
+   }
+   if(points.length)assert.equal(prev.x,9);
+   return points;
+  };
+  route(-9);
+  const close=route(-10);
+  assert.ok(close.length>1);
+  assert.ok(visits<12000,'a nearby repeat must not flood the whole 216 m square');
+  assert.ok(route(-95).length>1,'a distant actor resumes the paused frontier');
+  assert.deepEqual(route(-10),close,'resuming preserves the finished route');
+  wall.minZ=-108;wall.maxZ=108;collision.invalidate();
+  assert.deepEqual(route(-10),[],'a new wall invalidates the frontier');
+  colliders.length=0;collision.invalidate();
+  assert.equal(route(-10).length,1,'the clear lane reopens after destruction');
+ }
+ console.log('PASS reverse search pauses, resumes and resets with structural changes');
+ console.log('PASS 4 deterministic performance/collision groups; no wall-clock pass threshold, browser or audio');
 })().catch(error=>{console.error(error);process.exitCode=1;});

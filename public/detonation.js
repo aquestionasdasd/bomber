@@ -1,3 +1,4 @@
+import { graphics, plumeSurface } from './graphics.js';
 // Cosmetic blast/fire; actual architectural removal is owned by building-collapse.js.
 // Coordinates follow the station facade in map.js: x -60.75..20.75, z -33.
 export function createStationDetonation(THREE){
@@ -64,7 +65,7 @@ export function createStationDetonation(THREE){
     const angle=new THREE.InstancedBufferAttribute(new Float32Array(count),1).setUsage(THREE.DynamicDrawUsage);
     const tint=new THREE.InstancedBufferAttribute(new Float32Array(count*3),3).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aOpacity',opacity);geometry.setAttribute('aAngle',angle);geometry.setAttribute('aTint',tint);
-    const material=keepMaterial(new THREE.ShaderMaterial({uniforms:{uMap:{value:texture},uAge:{value:0}},defines:fire?{FIRE_CLOUD:1}:{},vertexShader,fragmentShader,transparent:true,depthWrite:false,depthTest:true,toneMapped:false,blending:THREE.NormalBlending}));
+    const material=keepMaterial(graphics.T?plumeSurface(THREE,geometry,count,texture,fire):new THREE.ShaderMaterial({uniforms:{uMap:{value:texture},uAge:{value:0}},defines:fire?{FIRE_CLOUD:1}:{},vertexShader,fragmentShader,transparent:true,depthWrite:false,depthTest:true,toneMapped:false,blending:THREE.NormalBlending}));
     const mesh=cosmetic(new THREE.InstancedMesh(geometry,material,count));mesh.name=fire?'Thirty-two fireball and facade flame lobes':'Thirty-two rising soot clouds';mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.count=0;mesh.renderOrder=fire?11:12;group.add(mesh);instanced.push(mesh);return {mesh,opacity,angle,tint};
   }
   const fire=billboardBatch(FIRE_COUNT,fireTexture,true),smoke=billboardBatch(SMOKE_COUNT,smokeTexture,false);
@@ -133,7 +134,13 @@ export function createStationDetonation(THREE){
       smoke.opacity.setX(i,alive?smooth(0,.12,life)*(1-smooth(.75,1,life))*(reducedMotion?.36:.77):0);smoke.angle.setX(i,p.angle+p.spin*Math.max(0,t)*motion);
       const shade=.08+life*.11;smoke.tint.setXYZ(i,shade*.95,shade,shade*.96);
     }
-    for(const batch of[fire,smoke]){batch.mesh.instanceMatrix.needsUpdate=true;batch.opacity.needsUpdate=true;batch.angle.needsUpdate=true;batch.tint.needsUpdate=true;}
+    for(const batch of[fire,smoke]){if(graphics.T){
+        const {aCenter,aSize}=batch.mesh.geometry.attributes,mat=batch.mesh.instanceMatrix.array;
+        for(let j=0;j<batch.mesh.count;j++){
+          const i=j*16;aCenter.setXYZ(j,mat[i+12],mat[i+13],mat[i+14]);aSize.setXY(j,mat[i],mat[i+5]);
+        }
+        aCenter.needsUpdate=aSize.needsUpdate=true;
+      }else batch.mesh.instanceMatrix.needsUpdate=true;batch.opacity.needsUpdate=true;batch.angle.needsUpdate=true;batch.tint.needsUpdate=true;}
     debris.visible=!reducedMotion;debris.count=reducedMotion?0:DEBRIS_COUNT;debrisMaterial.opacity=1-smooth(4.7,DURATION,age);
     if(!reducedMotion)for(let i=0;i<DEBRIS_COUNT;i++){
       const p=debrisData[i],t=age-p.birth,alive=t>=0,flight=Math.min(Math.max(0,t),p.impact),settled=Math.max(0,t-p.impact);

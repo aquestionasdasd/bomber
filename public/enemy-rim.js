@@ -1,3 +1,4 @@
+import { enemySurface } from './graphics.js';
 // A normal-lit surface effect: no shell, extra draw, depth override or outline
 // pass. Only highlighted users borrow a clone; original shared finishes remain
 // completely untouched for allies, previews, weapons and other owners.
@@ -8,7 +9,7 @@ function acquireMaterial(source){
   if(!source?.isMeshStandardMaterial)return null;
   let entry=highlightedMaterials.get(source);
   if(!entry){
-    const material=source.clone(),previousCompile=source.onBeforeCompile,previousKey=source.customProgramCacheKey;
+    const material=enemySurface(source),previousCompile=source.onBeforeCompile,previousKey=source.customProgramCacheKey;
     material.onBeforeRender=source.onBeforeRender;
     material.onBeforeCompile=function(shader,renderer){
       previousCompile.call(this,shader,renderer);

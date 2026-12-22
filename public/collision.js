@@ -46,6 +46,23 @@ function segmentsDistanceSquared(ax, az, bx, bz, cx, cz, dx, dz) {
   return Math.min(pointSegmentDistanceSquared(ax, az, cx, cz, dx, dz), pointSegmentDistanceSquared(bx, bz, cx, cz, dx, dz),
     pointSegmentDistanceSquared(cx, cz, ax, az, bx, bz), pointSegmentDistanceSquared(dx, dz, ax, az, bx, bz));
 }
+// Static rectangular floors can overlap on different storeys. Keep insertion
+// order (it breaks ties between supports), and use the original exact tests at
+// the edges. Include both buckets at a seam within the maps' rounding epsilon.
+export function floorLookup(rects) {
+  const cells = new Map(), empty = [];
+  const key = (x,z) => x*65536+z;
+  for (const r of rects) {
+    for (let x=Math.floor((r.minX-1e-7)/4); x<=Math.floor((r.maxX+1e-7)/4); x++) {
+      for (let z=Math.floor((r.minZ-1e-7)/4); z<=Math.floor((r.maxZ+1e-7)/4); z++) {
+        const id=key(x,z);
+        if (!cells.has(id)) cells.set(id,[]);
+        cells.get(id).push(r);
+      }
+    }
+  }
+  return (x,z) => cells.get(key(Math.floor(x/4),Math.floor(z/4))) || empty;
+}
 export function createCollisionIndex(colliders, cellSize = 20) {
   cellSize = Number.isFinite(cellSize) && cellSize > 0 ? cellSize : 20;
   const buckets = new Map(), geometry = new WeakMap();
@@ -79,7 +96,7 @@ export function createCollisionIndex(colliders, cellSize = 20) {
       return dx * dx + dz * dz <= r * r + 1e-12;
     }
     const boundaries = rings(c);
-    if (pointInRing(x, z, boundaries[0]) && !boundaries.slice(1).some(hole => pointInRing(x, z, hole))) return true;
+    if (pointInRing(x, z, boundaries[0]) && (boundaries.length===1 || !boundaries.slice(1).some(hole => pointInRing(x, z, hole)))) return true;
     for (const ring of boundaries) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       if (pointSegmentDistanceSquared(x, z, ...ring[j], ...ring[i]) <= r * r + 1e-12) return true;
     }
@@ -99,15 +116,18 @@ export function createCollisionIndex(colliders, cellSize = 20) {
       }
       return single;
     }
-    const result = new Set();
+    const result = [], seen = r >= cellSize ? new Set() : null;
     for (let gz = minGZ; gz <= maxGZ; gz++) {
       for (let gx = minGX; gx <= maxGX; gx++) {
         for (const c of buckets.get(bucketKey(gx, gz)) || []) {
-          if (x + r >= c.minX && x - r <= c.maxX && z + r >= c.minZ && z - r <= c.maxZ) result.add(c);
+          if (x + r < c.minX || x - r > c.maxX || z + r < c.minZ || z - r > c.maxZ) continue;
+          if (seen ? seen.has(c) : result.includes(c)) continue;
+          seen?.add(c);
+          result.push(c);
         }
       }
     }
-    return [...result];
+    return result;
   }
   const blocksAtHeight = (c, feet, height) => !c.disabled && c.height > feet + EPS && (c.base || 0) < feet + height - EPS;
   function blocked(x, z, r = .34, feet = 0, height = 1.7) {
@@ -131,7 +151,10 @@ export function createCollisionIndex(colliders, cellSize = 20) {
     if (Math.abs(bx - ax) < cellSize && Math.abs(bz - az) < cellSize) {
       return query((ax + bx) / 2, (az + bz) / 2, r + Math.max(Math.abs(bx - ax), Math.abs(bz - az)) / 2);
     }
-    refresh(); const result = new Set(), seen = new Set(), pad = Math.ceil(r / cellSize);
+    // A zero-radius ray visits a monotonic sequence of distinct cells.
+    // Reject off-axis candidates before inserting them in the deduplication set.
+    refresh(); const result = new Set(), seen = r>0 ? new Set() : null, pad = Math.ceil(r / cellSize);
+    const x0=Math.min(ax,bx)-r,x1=Math.max(ax,bx)+r,z0=Math.min(az,bz)-r,z1=Math.max(az,bz)+r;
     let gx = Math.floor(ax / cellSize), gz = Math.floor(az / cellSize);
     const endX = Math.floor(bx / cellSize), endZ = Math.floor(bz / cellSize), dx = bx - ax, dz = bz - az;
     const stepX = Math.sign(dx), stepZ = Math.sign(dz);
@@ -141,8 +164,12 @@ export function createCollisionIndex(colliders, cellSize = 20) {
     while (true) {
       for (let oz = -pad; oz <= pad; oz++) for (let ox = -pad; ox <= pad; ox++) {
         const key = bucketKey(gx + ox, gz + oz);
-        if (seen.has(key)) continue; seen.add(key);
-        for (const c of buckets.get(key) || []) result.add(c);
+        if (seen?.has(key)) continue;
+        seen?.add(key);
+        const bucket=buckets.get(key);
+        if (bucket) for (const c of bucket) {
+          if (x1>=c.minX && x0<=c.maxX && z1>=c.minZ && z0<=c.maxZ) result.add(c);
+        }
       }
       if (gx === endX && gz === endZ) break;
       // An endpoint exactly on a negative grid boundary must not step past its final cell.

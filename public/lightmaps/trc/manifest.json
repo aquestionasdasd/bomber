@@ -1,8 +1,8 @@
 {
-  "hash": "fe99fb4f",
+  "hash": "b39f8c84",
   "size": 4096,
   "density": 8.352099999999998,
-  "charts": 9711,
+  "charts": 10221,
   "scope": "TRC complete stage",
   "aoSize": 4096,
   "probes": [
@@ -12,12 +12,12 @@
     "basement",
     "outside"
   ],
-  "lights": 149,
+  "lights": 152,
   "engine": "Blender 4.2 / Cycles",
   "device": "OPTIX",
   "samples": 256,
   "bounces": 6,
   "denoise": "chart-bounded Gaussian irradiance / sigma 2.600 texels",
   "encodingScale": 0.25,
-  "assetHash": "26d128e6ca21185b"
+  "assetHash": "1d621cdb13697a5e"
 }

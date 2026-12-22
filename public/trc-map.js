@@ -1,19 +1,20 @@
-import {createCollisionIndex,rampHeight} from './collision.js';
+import {createCollisionIndex,rampHeight,floorLookup} from './collision.js';
 import {createTrcTraversal} from './trc-traversal.js';
 import {createTrcSurfaces} from './trc-surfaces.js';
 import {createTrcLighting} from './trc-lighting.js';
+import {dressMarket} from './venue-graphics.js';
 import {TRC_BOUNDS,TRC_ROOMS,TRC_GROUND_ROOMS,TRC_UPPER_ROOMS,TRC_BASEMENT_ROOMS,TRC_DROPS,TRC_OUTDOORS,TRC_PORTALS,TRC_WALLS,TRC_RECEPTION,TRC_SITES,TRC_FLOOR,TRC_DECKS,TRC_PLINTHS,TRC_STAIRS,TRC_LADDERS,TRC_DUCTS,TRC_DOORS,TRC_COVERS,TRC_SCREENS,trcPoint as P,trcRect as R,contains,rectPolygon,stairHeight,trcDeckCut,trcDuctAt} from './trc-layout.js';
 
 // A joined architectural shell, with authored surface profiles and batched
 // fixtures. Collision is built from the same floor/wall outlines as the art.
-export function createTrcMap(T,scene){
+export function createTrcMap(T,scene,studio){
  const world=new T.Group();world.name='TRC / independent sound market';scene.add(world);
  const bounds={...TRC_BOUNDS},colliders=[],mapShapes=[],batches=new Map();
  const materials={},textures=[],bakedLights=[];
  const material=(key,color,roughness=.8,metalness=0)=>materials[key]=new T.MeshStandardMaterial({color,roughness,metalness});
- material('wall','#d7d2c5');material('dado','#888c86');material('trim','#ece6d8',.55,.35);
+ material('wall','#cac6ba');material('dado','#697e7d');material('trim','#ece6d8',.55,.35);
  material('steel','#3b4b53',.45,.65);material('aluminium','#9bacae',.38,.72);material('dark','#1d2b33');
- material('orange','#bc6142');material('blue','#347782');material('cream','#cbbfa2');material('wood','#b49c78');
+ material('orange','#ca5938');material('blue','#28626e');material('cream','#bfa882');material('wood','#b1855e');
  material('tile','#d4cbb8',.7);material('paving','#8b969c',.95);material('glass','#346077',.26,.35);material('plant','#587461');material('floor','#aaaca4',.92);material('rubber','#303d43',.95);material('cloth','#c8beb1',.96);
  material('siteA','#c3b69c',.9);material('siteB','#91a6a0',.88);
  material('light','#e6f2ed',.32);materials.light.emissive=new T.Color('#bfdedc');materials.light.emissiveIntensity=1.7;
@@ -22,6 +23,21 @@ export function createTrcMap(T,scene){
  const concrete=texture((c,w,h)=>{c.fillStyle='#d5d4ce';c.fillRect(0,0,w,h);for(let i=0;i<8000;i++){c.fillStyle=i%3?'rgba(51,61,58,.035)':'rgba(255,255,255,.16)';c.fillRect(i*73%w,(i*131+Math.floor(i/17)*13)%h,1+i%3,1);}c.strokeStyle='rgba(51,61,58,.18)';c.lineWidth=1;c.strokeRect(.5,.5,w-1,h-1);});
  concrete.wrapS=concrete.wrapT=T.RepeatWrapping;concrete.repeat.set(1/6,1/6);materials.floor.map=concrete;materials.tile.map=concrete;materials.paving.map=concrete;
  materials.siteA.map=materials.siteB.map=concrete;
+ // UVs are in world metres. The lobby has jointed terrazzo, the hall has
+ // long exhibition-floor panels, and the loading yard keeps wide concrete bays.
+ function floorFinish(columns,rows,base,joint,scale){
+  const t=texture((c,w,h)=>{
+   c.fillStyle=base;c.fillRect(0,0,w,h);c.fillStyle=joint;
+   for(let x=0;x<columns;x++)c.fillRect(x*w/columns,0,2,h);
+   for(let y=0;y<rows;y++)c.fillRect(0,y*h/rows,w,2);
+   c.fillStyle='rgba(255,255,255,.13)';
+   for(let i=0;i<1800;i++)c.fillRect((i*113)%w,(i*31+Math.floor(i/19)*13)%h,2,1);
+  });
+  t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(1/scale,1/scale);return t;
+ }
+ materials.tile.map=floorFinish(3,3,'#e5e1d8','#a9a99f',4.5);
+ materials.siteA.map=materials.floor.map=floorFinish(2,6,'#d8d6cb','#a6aba4',6);
+ materials.floor.map.offset.x=2/6; // Floor UV.u is world Z; line up with the girders.
  const panel=texture((c,w,h)=>{c.fillStyle='#dddcd5';c.fillRect(0,0,w,h);c.fillStyle='#8f9793';c.fillRect(0,0,2,h);c.fillRect(0,0,w,2);for(let i=0;i<2000;i++){c.fillStyle='rgba(42,49,45,.035)';c.fillRect(i*47%w,i*101%h,2,1);}});
  panel.wrapS=panel.wrapT=T.RepeatWrapping;panel.repeat.set(.42,.3);materials.wall.map=panel;
  const metalTex=texture((c,w,h)=>{c.fillStyle='#bcc5c5';c.fillRect(0,0,w,h);for(let i=0;i<64;i++){c.strokeStyle=i%2?'#a4afaf':'#e0e6e4';c.beginPath();c.moveTo(i*8,0);c.lineTo(i*8,h);c.stroke();}},256,256);
@@ -170,7 +186,15 @@ export function createTrcMap(T,scene){
    for(const y of [.08,h-.08])for(const side of [-1,1]){coverPart(x,y,z+side*(d/2-.025),w,.065,.045,'aluminium');coverPart(x+side*(w/2-.025),y,z,.045,.065,d,'aluminium');}
    for(const dx of [-w/2+.05,w/2-.05])for(const dz of [-d/2+.05,d/2-.05])coverPart(x+dx,h/2,z+dz,.065,h,.065,'aluminium');
    for(const side of [-1,1]){coverPart(x,h*.53,z+side*d/2,.35,.13,.03,'dark');coverPart(x,h*.53+.04,z+side*(d/2+.01),.24,.025,.025,'aluminium');}
-   if(r.type==='rack')for(let y=.3;y<h-.2;y+=.28){coverPart(x,y,z+d/2+.012,w-.2,.21,.024,'steel');for(let j=0;j<9;j++)coverPart(x-w*.38+j*w*.085,y,z+d/2+.028,.045,.045,.03,j%3?'aluminium':'light',0,sphere);}
+   // Each rack light occupies only a few pixels. A fitted face avoids
+   // thousands of hidden triangles from modelling individual round LEDs.
+   if(r.type==='rack')for(let y=.3;y<h-.2;y+=.28){
+    coverPart(x,y,z+d/2+.012,w-.2,.21,.024,'steel');
+    for(let j=0;j<9;j++){
+     const a=x-w*.38+j*w*.085,b=a+.056,f=z+d/2+.026;
+     coverQuad([a,y-.02,f],[b,y-.02,f],[b,y+.02,f],[a,y+.02,f],j%3?'aluminium':'light');
+    }
+   }
   }
  }
  for(const [i,r]of TRC_SCREENS.entries()){
@@ -183,9 +207,27 @@ export function createTrcMap(T,scene){
  }
  function banner(text,sub,x,z,key,y,ceiling){const p=P(x,z);part(p.x,y+.75,p.z,7,.08,.2,'steel');for(const dx of [-2.8,2.8])part(p.x+dx,(ceiling+y+.79)/2,p.z,.035,ceiling-y-.79,.035,'steel');const front=sign(text,sub,p.x,y,p.z,6.8,1.4,key);front.material.side=T.FrontSide;const back=front.clone();back.rotation.y=Math.PI;back.position.z-=.02;world.add(back);}
  banner('A  展示ホール','INDEPENDENT LABELS / HALL A',26,34,'#92523a',6.5,9.2);
- banner('B  試聴ホール','LISTENING / LIVE SESSION',88,36,'#235c68',5.4,7.6);
- // Wall-mounted signs replace the old canopy, glass strips and floating cross-beams.
- const fenceSign=P(55,129.04);sign('TRC  SOUND MARKET','A MAIN ←  /  B MAIN →',fenceSign.x,2.2,fenceSign.z,9,1.2,'#34594f');
+ banner('B  試聴ホール','LISTENING / LIVE SESSION',78,41,'#235c68',5.4,7.6);
+ // Entrance marquee, fitted to the narrower end of the plaza divider.
+ const reception=P(55,126.5);
+ for(const [y,w,h,d,key]of [[.23,10,.46,.06,'dark'],[3.85,10,.67,.08,'blue'],[4.12,10.08,.14,.28,'steel'],[3.49,10,.055,.11,'warmLight']]){
+  part(reception.x,y,reception.z+d/2,w,h,d,key);
+ }
+ for(const side of [-1,1])for(let i=0;i<7;i++)part(side*(4.91-i*.13),1.96,reception.z+.035,.066,2.98,.07,'wood');
+ // Raised light boxes on the two information desks and the exhibition islands.
+ for(const [x,z,w,d,key] of [[47.2,83.7,4.4,5.4,'orange'],[62.8,91.7,4.4,5.4,'blue']]){
+  const p=P(x,z);
+  part(p.x,3.41,p.z,w+.08,.68,d+.08,key);
+  part(p.x,3.04,p.z,w+.1,.05,d+.1,'warmLight');
+ }
+ for(const [x,z,w,key] of [[21,39,8,'orange'],[32.5,49.5,7,'blue']]){
+  const p=P(x,z);
+  for(const side of [-1,1]){
+   const depth=x===21?2:1.5;
+   part(p.x,2.53,p.z+side*(depth+.036),w,.26,.072,key);
+   part(p.x,2.384,p.z+side*(depth+.039),w-.08,.028,.07,'warmLight');
+  }
+ }
  for(const d of TRC_DOORS)sign(d.id+'  '+d.label,'F  OPEN / CLOSE  ·  SHOOT TO BREAK',d.x+(d.axis==='z'?.24:0),d.y+3.25,d.z+(d.axis==='x'?.24:0),d.width,.55,'#283c43','#f1d6a3',d.axis==='z'?Math.PI/2:0);
  for(const l of TRC_LADDERS)sign(l.id+'  ↑','UPSTAIRS / A HEAVEN',l.x+.72,1.7,l.z,1.2,.5,'#aa5f3e','#fff0d9',-Math.PI/2);
  for(const d of TRC_DUCTS)sign(d.id+'  メンテナンス','V: CROUCH  /  SHIFT: SILENT',d.entry.x,1.73,d.entry.z,1.85,.48,'#345451');
@@ -250,6 +292,33 @@ export function createTrcMap(T,scene){
   [8,61,1.36,1.5,[1,.88,.72],35],[8,64,1.36,1.5,[1,.88,.72],35]
  ]){const p=P(x,z);part(p.x,y-.05,p.z,w,.06,.32,'steel');part(p.x,y-.086,p.z,w-.1,.012,.26,'light');bakedLights.push({position:[p.x,y-.11,p.z],width:w-.1,depth:.26,energy,color});}
  for(const [x,z]of [[18,108],[18,100],[18,94],[30,91],[28,85],[18,84],[18,76],[19,66],[28,64]]){const p=P(x,z);bakedLights.push({position:[p.x,5.03,p.z],width:4,depth:1.8,energy:450,color:[1,.88,.72]});}
+ // Girders, flange plates and wall piers share the same six-metre bay.
+ // Piers finish against solid hall walls and stop above all connecting doors.
+ for(const [left,right,top] of [[8,41,9.2],[71,104,7.6]]){
+  for(const z of [35,41,47,53]){
+   const p=P((left+right)/2,z),span=right-left-.32;
+   part(p.x,top-.47,p.z,span,.88,.16,'steel');
+   part(p.x,top-.94,p.z,span,.10,.38,'aluminium');
+   for(const x of [left+.21,right-.21]){
+    const end=P(x,z);part(end.x,top-1.57,end.z,.18,1.17,.44,'trim');
+    part(end.x,top-1.02,end.z,.32,.12,.54,'steel');
+   }
+  }
+  for(const x of [left+8,left+16,left+24]){
+   const p=P(x,44);part(p.x,top-.27,p.z,.13,.30,24,'aluminium');
+  }
+ }
+ // A's entrance reads low against the tall hall beyond. Hang the band
+ // from the existing vestibule ceiling, behind its original header.
+ for(const z of [58.6,60.1,61.6]){
+  const p=P(30,z);part(p.x,4.89,p.z,11.4,.84,.48,'trim');
+  part(p.x,4.45,p.z,10.9,.035,.09,'warmLight');
+ }
+ for(const x of [87,93,99]){
+  const p=P(x,32.7);bakedLights.push({position:[p.x,6.65,p.z],width:2.4,depth:1.3,energy:720,color:[.28,.81,1]});
+  for(const dx of [-.86,.86])part(p.x+dx,7.22,p.z,.045,.76,.045,'steel');
+  part(p.x,6.77,p.z,2.5,.16,.4,'steel');part(p.x,6.677,p.z,2.35,.024,.3,'light');
+ }
  world.add(new T.AmbientLight('#dce9e7',.9));
  for(const [x,z,y,color]of [[26,43,6,'#ffdbaf'],[88,46,5.5,'#c3e3ec'],[55,104,4.7,'#f5dfb9'],[54,81,4,'#d5e9e4'],[56,55,5.8,'#d5e9e4'],[104,60,-.8,'#c3e3ec'],[84,38,-.8,'#f5dfb9']]){const p=P(x,z),light=new T.PointLight(color,80,32,2);light.position.set(p.x,y,p.z);world.add(light);}
  const siteSpec=TRC_SITES;
@@ -287,20 +356,27 @@ export function createTrcMap(T,scene){
   stats:{mode:'arena',width:110,depth:140,area:15400,sites:2,routes:3,buildings:1,collisionShapes:colliders.length,renderBatches:batches.size},
   syncCollapseFloors(){for(const m of collapseFloors)m.visible=!!world.userData.bomberCollapsed;map.lightingStudy.syncCollapse(world.userData.bomberCollapsed);},
   floorBaseAt(x,z){return !world.userData.bomberCollapsed&&TRC_BASEMENT_ROOMS.some(r=>contains(r,x,z))?-3.2:0;},
+  // The first support returned by walkHeights is exactly 0 everywhere in
+  // this closed square. A room seam or a basement stair uses the exact trace.
+  hasGroundCell(x,z){return TRC_FLOOR.some(r=>contains(r,x,z)&&contains(r,x+1,z+1))&&
+   !basementStairs.some(r=>x<=r.maxX&&x+1>=r.minX&&z<=r.maxZ&&z+1>=r.minZ);},
   ductAt(x,z,y){return !world.userData.bomberCollapsed&&trcDuctAt(x,z,y);},walkHeights(x,z){
    if(world.userData.bomberCollapsed)return [0];
-   const out=[];if(TRC_FLOOR.some(r=>contains(r,x,z))&&!basementStairs.some(r=>contains(r,x,z)))out.push(0);
-   if(TRC_BASEMENT_ROOMS.some(r=>contains(r,x,z)))out.push(-3.2);
-   for(const r of map.ramps)if(contains(r,x,z)){
+   const out=[];if(floorsNear(x,z).some(r=>contains(r,x,z))&&!basementStairs.some(r=>contains(r,x,z)))out.push(0);
+   if(basementsNear(x,z).some(r=>contains(r,x,z)))out.push(-3.2);
+   for(const r of rampsNear(x,z))if(contains(r,x,z)){
     const h=rampHeight(r,x,z);out.push(h);
     // The actor's radius meets the landing before its centre reaches the end.
     // Offer that real ankle-height support to the same layered route search.
     for(const c of map.collision.query(x,z,.4))if(!c.disabled&&!c.movementRamp&&c.height>h&&c.height<=h+.22&&map.collision.overlaps(c,x,z,.4))out.push(c.height);
    }
-   for(const d of TRC_DECKS)if(contains(d,x,z)&&!trcDeckCut(x,z,d.y))out.push(d.y);
-   return [...new Set(out)];
+   for(const d of decksNear(x,z))if(contains(d,x,z)&&!trcDeckCut(x,z,d.y))out.push(d.y);
+   return out.length<2?out:[...new Set(out)];
   }
  };
- map.lightingStudy=createTrcLighting(T,world,bakedLights);
+ const floorsNear=floorLookup(TRC_FLOOR),basementsNear=floorLookup(TRC_BASEMENT_ROOMS);
+ const rampsNear=floorLookup(map.ramps),decksNear=floorLookup(TRC_DECKS);
+ map.lightingStudy=createTrcLighting(T,world,bakedLights,studio);
+ dressMarket(T,world,structuralSeams);
  map.traversal=createTrcTraversal(map,{doorMeshes});world.updateMatrixWorld(true);return map;
 }

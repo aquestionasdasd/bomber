@@ -18,18 +18,18 @@ async function main(){
   const snapshot=fx=>fx.group.children.map(mesh=>({count:mesh.count,matrix:Array.from(mesh.instanceMatrix.array.slice(0,mesh.count*16)),color:Array.from(mesh.instanceColor.array.slice(0,mesh.count*3))}));
   let passed=0;const test=(name,fn)=>{fn();passed++;console.log(`PASS: ${name}`);};
 
-  test('actual engine cast uses the same raised-floor eye-to-ground .8 arc and fixed landing point',()=>{
+  test('actual engine cast uses the same raised-floor ballistic arc and fixed landing point',()=>{
     const camera=new THREE.PerspectiveCamera(),fx=createEmberSkillFX(THREE,camera),event=events(3.2)[0],drop=pool(fx,'metal droplets');assert.ok(event);close(event.fromY,4.9);
     for(const now of[0,.1125,.225,.449999]){fx.update([event],now);assert.equal(drop.count,1);const expected=skillProjectilePosition(event,now),actual=pose(drop);for(const key of['x','y','z'])close(actual.p[key],expected[key]);}
-    fx.update([event],.45);const landed=pose(drop);close(landed.p.y,3.32);close(landed.p.z,-18);assert.equal(pool(fx,'warning rings').count,24);assert.equal(pool(fx,'copper fragments').count,0);finite(fx,camera);fx.dispose();
+    fx.update([event],event.flight);const landed=pose(drop);close(landed.p.y,3.32);close(landed.p.z,-18);assert.equal(pool(fx,'warning rings').count,24);assert.equal(pool(fx,'copper fragments').count,0);finite(fx,camera);fx.dispose();
   });
 
-  test('warning appears only at landing and the one .65s burst ends at1s without smoke or repeated pulses',()=>{
+  test('warning appears only at landing and the single burst lasts .35s without smoke or repeated pulses',()=>{
     const camera=new THREE.PerspectiveCamera(),fx=createEmberSkillFX(THREE,camera),event=events(3.2)[0],line=pool(fx,'warning rings'),drop=pool(fx,'metal droplets'),chips=pool(fx,'copper fragments');
-    fx.update([event],.449999);assert.equal(line.count,0);
-    for(const now of[.45,.60,.649999]){fx.update([event],now);assert.equal(line.count,24);assert.equal(chips.count,0);for(let i=0;i<line.count;i++){const actual=pose(line,i);close(actual.p.y,3.285);close(Math.hypot(actual.p.x,actual.p.z+18),3.2);}}
-    for(const now of[.65,.8,.9999]){fx.update([event],now);assert.equal(drop.count,0);assert.equal(chips.count,12);assert.equal(line.count,24);finite(fx,camera);}
-    fx.update([event],1);assert.equal(fx.group.visible,false);assert.equal(chips.count,0);assert.equal(line.material.depthWrite,false);assert.ok(!meshes(fx.group).some(mesh=>mesh.material.transparent===false&&mesh.geometry.type==='SphereGeometry'));fx.dispose();
+    fx.update([event],event.flight-.000001);assert.equal(line.count,0);close(event.triggerAt-event.flight,.2);
+    for(const now of[event.flight,event.flight+.15,event.triggerAt-.000001]){fx.update([event],now);assert.equal(line.count,24);assert.equal(chips.count,0);for(let i=0;i<line.count;i++){const actual=pose(line,i);close(actual.p.y,3.285);close(Math.hypot(actual.p.x,actual.p.z+18),3.2);}}
+    for(const now of[event.triggerAt,event.triggerAt+.15,event.triggerAt+.3499]){fx.update([event],now);assert.equal(drop.count,0);assert.equal(chips.count,12);assert.equal(line.count,24);finite(fx,camera);}
+    fx.update([event],event.triggerAt+.35001);assert.equal(fx.group.visible,false);assert.equal(chips.count,0);assert.equal(line.material.depthWrite,false);assert.ok(!meshes(fx.group).some(mesh=>mesh.material.transparent===false&&mesh.geometry.type==='SphereGeometry'));fx.dispose();
   });
 
   test('shade and service follow living current positions/crouch/yaw without changing any actor/model or weapon transform',()=>{
@@ -71,8 +71,8 @@ async function main(){
 
   test('strict finite canonical packets, exact boundaries, duplicate IDs and20-event capacity',()=>{
     const camera=new THREE.PerspectiveCamera(),fx=createEmberSkillFX(THREE,camera),event=events()[0],personal=events()[2],invalid=[null,[],{},Object.create(event),{...event,type:'__proto__'},{...event,id:'bad'},{...event,sourceId:'\0'},{...event,team:'green'},{...event,round:0},{...event,y:Infinity},{...event,x:1001},{...event,z:-18.001},{...event,flight:.5},{...event,radius:3},{...event,triggerAt:.7},{...event,endsAt:1.1},{...event,weaponId:'vandal'},{...event,extra:true},{...personal,weaponId:'knife'},{...personal,x:1}];
-    fx.update(invalid,.7,{actors:[owner]});assert.equal(fx.group.visible,false);fx.update([event,event],.7);assert.equal(fx.group.userData.activeEvents,1);assert.equal(pool(fx,'copper fragments').count,12);
-    fx.update(Array.from({length:200},(_,index)=>({...event,id:`skill-ember-solder-${index+1}`})),.7);assert.equal(fx.group.userData.activeEvents,20);assert.equal(pool(fx,'copper fragments').count,240);assert.equal(pool(fx,'warning rings').count,480);finite(fx,camera);
+    fx.update(invalid,.7,{actors:[owner]});assert.equal(fx.group.visible,false);fx.update([event,event],event.triggerAt+.05);assert.equal(fx.group.userData.activeEvents,1);assert.equal(pool(fx,'copper fragments').count,12);
+    fx.update(Array.from({length:200},(_,index)=>({...event,id:`skill-ember-solder-${index+1}`})),event.triggerAt+.05);assert.equal(fx.group.userData.activeEvents,20);assert.equal(pool(fx,'copper fragments').count,240);assert.equal(pool(fx,'warning rings').count,480);finite(fx,camera);
     for(const now of[NaN,Infinity,-1]){fx.update([event],now,{showHand:true});assert.equal(fx.group.visible,false);assert.equal(camera.children[0].visible,false);}fx.dispose();
   });
 

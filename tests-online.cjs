@@ -86,7 +86,7 @@ async function main() {
       const created=await api('',{method:'POST',body:{name:'WOMB HOST',mapId:'womb',format:'swift'}});
       assert.equal(created.status,201);const host=created.value,guest=await join(host);
       assert.equal(guest.settings.mapId,'womb');
-      for(const mapId of ['trc','womb']){const saved=await api(`/${host.code}/settings`,{method:'POST',member:host,body:{format:'swift',mapId}});assert.equal(saved.status,200);assert.equal(saved.value.settings.mapId,mapId);}
+      for(const mapId of ['hashimoto-v3','hirakata-v3','trc-v3','womb-v3','hashimoto-v2','hirakata-v2','trc-v2','womb-v2','trc','womb']){const saved=await api(`/${host.code}/settings`,{method:'POST',member:host,body:{format:'swift',mapId}});assert.equal(saved.status,200);assert.equal(saved.value.settings.mapId,mapId);}
       const playing=await start(host,guest);assert.equal(playing.settings.mapId,'womb');assert.equal(playing.settings.maxPlayers,10);
     });
     await test('lobby map and format are host-owned, persisted before start, and visible to joins/polls/resume',async()=>{
@@ -473,7 +473,8 @@ async function main() {
         takeoverState: { id: 't'.repeat(96), round: 1, startedAt: now, endsAt: now + 12 } };
       const source = fs.readFileSync(path.join(__dirname, 'public/game.js'), 'utf8');
       const capture = source.slice(source.indexOf('function captureNetActor('), source.indexOf('function applyNetSnapshot('));
-      const tick = source.slice(source.indexOf('function tickOnline('), source.indexOf("$('online-open')"));
+      const arenaKey = source.slice(source.indexOf('function currentArenaKey('),source.indexOf('function selectArena('));
+      const tick = arenaKey+'\n'+source.slice(source.indexOf('function tickOnline('), source.indexOf("$('online-open')"));
       assert.ok(capture.length > 500 && tick.length > 500, 'Exercise the saved game serializers');
       vm.createContext(sandbox); vm.runInContext(`${source.slice(source.indexOf('function carMotionActive('),source.indexOf('function beginCarMotion('))}\n${capture}\n${tick}\ntickOnline(.1)`, sandbox);
       assert.deepEqual(sent.map(entry => entry.team), ['blue', 'red'], 'The actual host serializer must make two private team packets');

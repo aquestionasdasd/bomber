@@ -1,3 +1,4 @@
+import { particleSurface } from './graphics.js';
 import { isLobbedSkill, validThrowFlight, throwDelay } from './skill-throw.js';
 import { skillProjectilePosition } from './character-skills.js';
 import { EMBER_SKILLS } from './abilities.js';
@@ -35,7 +36,7 @@ function acquireAssets(THREE){
     const chipGeometry=new THREE.IcosahedronGeometry(1,0);
     const metal=new THREE.MeshStandardMaterial({color:'#cbd5d7',roughness:.26,metalness:.78});metal.name='EMBER skill / polished solder bead';
     const copper=new THREE.MeshStandardMaterial({color:'#ffffff',roughness:.4,metalness:.55});copper.name='EMBER skill / small cooling copper fragments';
-    const glow=new THREE.MeshBasicMaterial({color:'#ffffff',vertexColors:true,transparent:true,opacity:1,depthWrite:false,depthTest:true,side:THREE.DoubleSide});glow.name='EMBER skill / subdued reflection and service lines';glow.forceSinglePass=true;
+    const glow=particleSurface(new THREE.MeshBasicMaterial({color:'#ffffff',vertexColors:true,transparent:true,opacity:1,depthWrite:false,depthTest:true,side:THREE.DoubleSide}),'emberOpacity');glow.name='EMBER skill / subdued reflection and service lines';glow.forceSinglePass=true;
     glow.onBeforeCompile=shader=>{
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float emberOpacity;\nvarying float vEmberOpacity;').replace('#include <begin_vertex>','#include <begin_vertex>\nvEmberOpacity=emberOpacity;');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vEmberOpacity;').replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.a *= vEmberOpacity;');

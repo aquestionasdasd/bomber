@@ -2,6 +2,16 @@ import {createCollisionIndex, rampHeight, movementTop} from './collision.js';
 import {createTrafficNavigation} from './traffic-navigation.js';
 import {BUS_SPEC} from './bus-traffic.js';
 
+// Amortise eviction: a fresh iterator for every miss repeatedly scans
+// empty slots in these large tables during long matches.
+function trimCache(table,limit){
+  if(table.size<=limit)return;
+  for(const key of table.keys()){
+    table.delete(key);
+    if(table.size<=limit-limit/8)break;
+  }
+}
+
 // One-metre cells are created on demand. Distinct floors at the same XZ remain
 // distinct nodes; only a continuously supported walk can connect their heights.
 export function createHirakataNavigation(map,createGroundNavigation) {
@@ -49,8 +59,9 @@ export function createHirakataNavigation(map,createGroundNavigation) {
       const h=movementTop(c,x,z);
       if(values.some(y=>h>y&&h<=y+.22+1e-8))extra.push(h);
     }
-    const result=[...new Set([...values,...extra])].filter(y=>!solid.blocked(x,z,radius,y,1.7));
-    heightCache.set(key,result);if(heightCache.size>65536)heightCache.delete(heightCache.keys().next().value);
+    const all=extra.length?[...values,...extra]:values;
+    const result=(all.length>1?[...new Set(all)]:all).filter(y=>!solid.blocked(x,z,radius,y,1.7));
+    heightCache.set(key,result);trimCache(heightCache,65536);
     return result;
   }
   function isWalkable(x,z,y=0,dynamic=true) {
@@ -103,19 +114,19 @@ export function createHirakataNavigation(map,createGroundNavigation) {
     if(![ax,az,bx,bz,ay,by].every(Number.isFinite))return false;
     const key=[ax,az,bx,bz,ay,by].join(',');
     if(segments.has(key))return segments.get(key);
-    if(!profiles.has(key)){profiles.set(key,trace(ax,az,bx,bz,ay,by));if(profiles.size>32768)profiles.delete(profiles.keys().next().value);}
+    if(!profiles.has(key)){profiles.set(key,trace(ax,az,bx,bz,ay,by));trimCache(profiles,32768);}
     const profile=profiles.get(key);let result=!!profile;
     if(result&&trafficActive){
       if(profile.feet!==undefined)result=collision.segmentClear(ax,az,bx,bz,radius,profile.feet,1.7);
       else for(let i=0;i<profile.length;i+=3){if(profile[i+2]>=BUS_SPEC.height)continue;if(collision.blocked(profile[i],profile[i+1],radius,profile[i+2],1.7)){result=false;break;}}
     }
     segments.set(key,result);
-    if(segments.size>16384)segments.delete(segments.keys().next().value);
+    trimCache(segments,16384);
     return result;
   }
   function staticSegment(ax,az,bx,bz,ay=0,by=ay){
     refresh();const key=[ax,az,bx,bz,ay,by].join(',');
-    if(!profiles.has(key)){profiles.set(key,trace(ax,az,bx,bz,ay,by));if(profiles.size>32768)profiles.delete(profiles.keys().next().value);}
+    if(!profiles.has(key)){profiles.set(key,trace(ax,az,bx,bz,ay,by));trimCache(profiles,32768);}
     return !!profiles.get(key);
   }
   function cell(ix,iz) {

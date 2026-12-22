@@ -102,7 +102,43 @@ async function main() {
   const local=harness({realMap:true});
   local.sandbox.tp=(await load('trc-layout.js')).trcPoint;
   local.sandbox.duct=(await load('trc-layout.js')).TRC_DUCTS[0];
+  check('returning to TRC reuses the graph, but not another set of bounds',()=>{
+    local.run("selectArena('trc');var firstTrcGraph=navigation;selectArena('hashimoto');selectArena('trc')");
+    assert.ok(local.run('firstTrcGraph===navigation'));
+    assert.ok(local.run('arenaNavigation(map,{...map.bounds,minX:map.bounds.minX+10})!==navigation'));
+    assert.ok(local.run('(()=>{const a=map.teamSpawns.attack[0],b=map.sites[0];return navigation.path(a.x,a.z,b.x,b.z,a.y||0,b.y||0).length>0;})()'));
+  });
   function setup(){local.reset();local.run("selectArena('trc');map.traversal.reset();match.startLive();clearBots();player.trcLadder=null;player.crouch=0;player.vy=0;Object.assign(player,map.teamSpawns.attack[0]);player.y=0;elapsed=10;");}
+  check('door snapshots invalidate movement caches only on a change in passability',()=>{
+    setup();
+    const result=copy(local.run(`(()=>{
+      const t=map.traversal,rev=()=>map.collision.revision,base=rev(),closed=t.snapshot();
+      for(let i=0;i<60;i++)t.restore(closed);
+      const initial=rev()-base,id=closed[0][0];t.damage(id,1);
+      const chipped=rev()-base;t.damage(id,200);const broken=rev()-base;
+      t.restore(t.snapshot());const repeated=rev()-base;t.restore(closed);
+      return {initial,chipped,broken,repeated,restored:rev()-base};
+    })()`));
+    assert.deepEqual(result,{initial:0,chipped:0,broken:1,repeated:1,restored:2});
+  });
+  check('FX only tests visibility for requested enemies and shares it within the frame',()=>{
+    setup();
+    const result=copy(local.run(`(()=>{
+      const team=player.team==='red'?'blue':'red';makeBot(map.teamSpawns.defend[0],0,team);
+      const enemy=bots[0],originalSight=visibleBetween,cap=capSkillFX.update,japan=japanSkillFX.update;
+      let reads=0,clear=false;
+      visibleBetween=()=>{reads++;return clear;};
+      try{
+        renderOrdinarySkills();const idle=reads,samples=[];
+        capSkillFX.update=japanSkillFX.update=(_events,_now,{findActor})=>{
+          samples.push([findActor(enemy.id)===enemy,findActor(player.id)===player,findActor('absent')===undefined]);
+        };
+        renderOrdinarySkills();clear=true;renderOrdinarySkills();
+        return {idle,reads,samples};
+      }finally{visibleBetween=originalSight;capSkillFX.update=cap;japanSkillFX.update=japan;}
+    })()`));
+    assert.deepEqual(result,{idle:0,reads:2,samples:[[false,true,true],[false,true,true],[true,true,true],[true,true,true]]});
+  });
   check('all spawns and plant positions connect; the heaven, preparation room and stage are supported',()=>{setup();local.run(`for(const p of Object.values(map.teamSpawns).flat())for(const s of map.sites)for(const t of s.plantPositions){if(!navigation.isWalkable(p.x,p.z))throw Error('spawn');if(!navigation.isWalkable(t.x,t.z)||!navigation.path(p.x,p.z,t.x,t.z).length)throw Error('plant route');}for(const p of map.landmarks.filter(p=>p.y)){if(!navigation.path(map.spawn.x,map.spawn.z,p.x,p.z,0,p.y).length)throw Error('upper route '+p.id);Object.assign(player,p,{vy:0});for(let i=0;i<60;i++)updateActorVertical(player,.016);if(Math.abs(player.y-p.y)>.01)throw Error('unsupported '+p.id);}`);});
   check('all eight stairways ascend and descend with real movement at 30/60/144Hz',()=>{setup();local.run(`map.traversal.restore(map.traversal.snapshot().map(([id,hp])=>[id,hp,true]));for(const hz of [30,60,144])for(const r of map.ramps){const cx=(r.minX+r.maxX)/2,cz=(r.minZ+r.maxZ)/2,axis=r.axis,sign=r.direction,min=axis==='x'?r.minX:r.minZ,max=axis==='x'?r.maxX:r.maxZ;Object.assign(player,{x:cx,z:cz,y:r.base,vy:0,crouch:0});player[axis]=sign>0?min-.65:max+.65;const length=max-min+1.3;for(let t=0;t<length/2;t+=1/hz){moveEntity(player,axis==='x'?sign*2/hz:0,axis==='z'?sign*2/hz:0);updateActorVertical(player,1/hz);}if(Math.abs(player.y-(r.base+r.height))>.03)throw Error('ascent '+r.id+' '+hz+' '+JSON.stringify({x:player.x,y:player.y,z:player.z}));for(let t=0;t<length/2;t+=1/hz){moveEntity(player,axis==='x'?-sign*2/hz:0,axis==='z'?-sign*2/hz:0);updateActorVertical(player,1/hz);}for(let t=0;t<60;t++)updateActorVertical(player,1/60);if(Math.abs(player.y-r.base)>.05)throw Error('descent '+r.id);}`);});
   check('the duct hatch climb continuously, exit onto their gallery, descend and reject distant requests',()=>{setup();local.run(`for(const l of map.traversal.ladders){Object.assign(player,{x:l.x,y:0,z:l.z,vy:0,crouch:0});if(!map.traversal.interact(player,{kind:'ladder',id:l.id},elapsed))throw Error('attach '+l.id);let y=0;for(let i=0;i<200;i++){map.traversal.climb(player,1,.016);if(player.y-y>.024)throw Error('teleport');y=player.y;if(!player.trcLadder)break;}if(player.trcLadder||Math.abs(player.y-l.height)>.01)throw Error('exit '+l.id+' '+player.y);if(!actorGrounded(player))throw Error('exit support');if(!map.traversal.interact(player,{kind:'ladder',id:l.id},elapsed))throw Error('descent attach');for(let i=0;i<200;i++)map.traversal.climb(player,-1,.016);if(player.y!==0||player.trcLadder)throw Error('descent');Object.assign(player,{x:0,y:0,z:25});if(map.traversal.interact(player,{kind:'ladder',id:l.id},elapsed))throw Error('remote attach');}`);});

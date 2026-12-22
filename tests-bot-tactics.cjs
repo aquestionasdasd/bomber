@@ -18,6 +18,24 @@ async function main(){
   const makeTactics=map=>createBotTactics({sites:map.sites,navigation:createNavigation(map),collision:map.collision});
   const actor=(id,team,x,z,index=0)=>({id,team,x,z,y:0,vy:0,index,hp:100,alive:true,path:[],pathTime:0,group:new THREE.Group(),muzzle:{visible:false},visual:{update(){}},fire:100});
   const matchState={attackerTeam:'blue',defenderTeam:'red',remaining:100,now:0};
+  {
+    const m=makeMap(),nav=createNavigation(m),original=nav.path;
+    let calls=0;nav.path=(...args)=>(calls++,original(...args));
+    const t=createBotTactics({sites,navigation:nav,collision:m.collision,spreadRoutes:true});
+    const actors=[actor('blue-1','blue',0,26),actor('red-0','red',4,-20),actor('red-1','red',-4,-20)];
+    const state={...matchState,actors,spike:{status:'carried',carrier:'blue-1'}};
+    const plan=t.update(state);let total=0;
+    for(let i=1;i<=32;i++){actors.forEach(a=>{a.moving=true;a.x+=.03;});calls=0;
+      assert.equal(t.update({...state,now:i/60}),plan);assert.ok(calls<=1,'at most one optional path per update');total+=calls;}
+    assert.ok(total>1,'searches actually spread across ticks');
+    const urgent=t.update({...state,now:.55,spike:{status:'planted',x:20,z:-14,timer:9,site:'B'}});
+    assert.ok(urgent.defuserId);assert.notEqual(urgent,plan,'planted spike acts immediately during preparation');
+    t.reset(2);const held=t.selectSite('blue',actors[0],0);
+    const targets=sites.find(s=>s.id===held).plantPositions;
+    nav.path=(x,z,bx,bz,...rest)=>targets.some(p=>p.x===bx&&p.z===bz)?[]:original(x,z,bx,bz,...rest);
+    assert.notEqual(t.selectSite('blue',actors[0],2),held,'commitment cannot keep an unreachable site');
+    console.log('PASS: TRC spreads route scoring and reacts immediately to planting');
+  }
 
   // No live enemy reference may survive a sighting, and it cannot cross team boundaries.
   const tactics=makeTactics(makeMap()),observer=actor('blue-1','blue',0,0),enemy=actor('red-0','red',1,12);

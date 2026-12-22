@@ -112,7 +112,10 @@ export function createFrostSkillFX(THREE,camera){
         }
         rendered++;continue;
       }
-      if(age<event.flight){const point=skillProjectilePosition(event,now);if(!point||![point.x,point.y,point.z].every(coordinate))continue;write(knots,point.x,point.y,point.z,.7,.7,.7,reducedMotion?0:age*2,age*2,0);rendered++;continue;}
+      // The mist starts exactly on the gameplay trigger. Rounding can
+      // otherwise keep the projectile visible on that first smoke frame.
+      const airborne=event.type==='frost-mist'?after<0:age<event.flight;
+      if(airborne){const point=skillProjectilePosition(event,now);if(!point||![point.x,point.y,point.z].every(coordinate))continue;write(knots,point.x,point.y,point.z,.7,.7,.7,reducedMotion?0:age*2,age*2,0);rendered++;continue;}
       if(event.type==='frost-mist')write(mists,event.x,event.y,event.z,event.radius,event.radius,event.radius);
       else{
         write(knots,event.x,event.y,event.z,.65,.65,.65,-Math.PI/2,0,0);

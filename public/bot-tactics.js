@@ -52,9 +52,11 @@ export function createBotHearing(){
   return {emit,listen,reset(){pulses.length=0;sequence=0;}};
 }
 
-export function createBotTactics({sites,navigation,collision,lanes=[],attackSpawn={x:0,z:65},defendSpawn={x:0,z:-70},seed=0}){
+export function createBotTactics({sites,navigation,collision,lanes=[],attackSpawn={x:0,z:65},defendSpawn={x:0,z:-70},seed=0,spreadRoutes=false}){
   const teamSkills=createBotTeamPlanner();
   const intel=new Map(),plans=new Map(),routes=new Map(),retakes=new Map(),approaches=new Map();
+  let pending=[],nextJob=0,routeRevision=collision?.revision,allowPrepared=false;
+  const prepared=new Map(),jobKey=(a,b)=>`${a.id}:${b.x},${b.y||0},${b.z}`;
   // Across rounds retain only a coarse site vote, never an enemy position or aim target.
   const openings=[],openingEnemies=new Map();let openingTeams=null;
   let round=1,cached=null,planTime=-Infinity,planKey='',roundStartedAt=null,retiredTargetIds=[];
@@ -68,7 +70,7 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
       openings.push({round,...openingTeams,site});
       while(openings.length&&value-openings[0].round>BOT_HABITS.rounds)openings.shift();
     }else openings.length=0;
-    openingEnemies.clear();openingTeams=null;
+    openingEnemies.clear();openingTeams=null;pending=[];nextJob=0;prepared.clear();
     round=value;intel.clear();plans.clear();routes.clear();retakes.clear();approaches.clear();teamSkills.reset();cached=null;planTime=-Infinity;planKey='';roundStartedAt=null;retiredTargetIds=[];
   }
   function recordOpening(team,opponent,now,spike){
@@ -95,16 +97,25 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
     for(const [id,contact]of known){if(now-contact.seenAt>4||now<contact.seenAt)known.delete(id);else result.push({...contact});}
     return result;
   }
-  function routeDistance(from,to,now=0){
-    if(!from||!to)return Infinity;
-    const measure=(a,b)=>navigation.layered?Math.hypot(a.x-b.x,(a.y||0)-(b.y||0),a.z-b.z):distance(a,b);
-    const direct=measure(from,to);if(direct<.3)return direct;
-    const key=`${Math.round(from.x/2)},${Math.round(from.z/2)},${navigation.layered?from.y||0:0}:${Math.round(to.x*2)},${Math.round(to.z*2)},${navigation.layered?to.y||0:0}`;
-    const previous=routes.get(key);if(previous&&now-previous.at<1.5&&now>=previous.at)return previous.cost;
+  const routeKey=(from,to)=>`${Math.round(from.x/2)},${Math.round(from.z/2)},${navigation.layered?from.y||0:0}:${Math.round(to.x*2)},${Math.round(to.z*2)},${navigation.layered?to.y||0:0}`;
+  function measureRoute(from,to){
     const path=navigation.path(from.x,from.z,to.x,to.z,from.y||0,to.y||0);
     let cost=path.length?0:Infinity,point=from;
     for(const next of path){cost+=measure(point,next);point=next;}
-    if(path.length&&measure(point,to)>1.2)cost=Infinity;
+    return path.length&&measure(point,to)>1.2?Infinity:cost;
+  }
+  const measure=(a,b)=>navigation.layered?Math.hypot(a.x-b.x,(a.y||0)-(b.y||0),a.z-b.z):distance(a,b);
+  function routeDistance(from,to,now=0){
+    if(!from||!to)return Infinity;
+    const direct=measure(from,to);if(direct<.3)return direct;
+    const key=routeKey(from,to);
+    const previous=routes.get(key);if(previous&&now-previous.at<1.5&&now>=previous.at)return previous.cost;
+    const p=allowPrepared&&prepared.get(jobKey(from,to));
+    // Ranking only: a recent sample on the same floor is usable if the bot
+    // walked a short unobstructed segment. Movement still plans from its feet.
+    if(p&&Number.isFinite(p.cost)&&now>=p.at&&now-p.at<.65&&p.y===(from.y||0)&&
+      (p.x===from.x&&p.z===from.z||Math.hypot(p.x-from.x,p.z-from.z)<2.5&&navigation.clearSegment(p.x,p.z,from.x,from.z,p.y,p.y)))return p.cost;
+    const cost=measureRoute(from,to);
     routes.set(key,{cost,at:now});if(routes.size>256)routes.delete(routes.keys().next().value);
     return cost;
   }
@@ -121,6 +132,13 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
   }
   function selectSite(team,carrier,now,{remaining=100}={}){
     const observations=contacts(team,now),previous=plans.get(team);
+    // The existing commitment rule cannot switch sites during this window,
+    // unless the current one is unreachable or the carrier is near another.
+    if(spreadRoutes&&previous){
+      const held=sites.find(s=>s.id===previous.siteId);
+      if(held&&(remaining<25||now-previous.chosenAt<7||distance(carrier,held)<20)&&
+        !sites.some(s=>s!==held&&distance(carrier,s)<18)&&plantPosition(held,carrier,now))return held.id;
+    }
     const ranked=sites.map(site=>{
       const plant=plantPosition(site,carrier,now),cost=plant?routeDistance(carrier,plant,now):Infinity;
       const pressure=observations.reduce((sum,contact)=>sum+Math.max(0,1-distance(site,contact)/30)*(1-(now-contact.seenAt)/4),0);
@@ -172,7 +190,17 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
     recordOpening(defenderTeam,attackerTeam,now,spike);
     const living=actors.filter(a=>a.alive),bots=living.filter(aiActor),roles=new Map();
     const key=`${spike.status}:${spike.carrier}:${spike.site}:${spike.defuseActor}:${living.map(a=>`${a.id}/${!!a.remoteId}`).join(',')}`;
-    if(cached&&key===planKey&&now>=planTime&&now-planTime<.65)return cached;
+    if(spreadRoutes&&routeRevision!==collision?.revision){prepared.clear();routes.clear();routeRevision=collision?.revision;}
+    if(cached&&key===planKey&&now>=planTime&&now-planTime<.65){
+      // One optional search per simulation tick, between strategic decisions.
+      // Never delay the decision itself, a new objective or urgent defuse.
+      if(spreadRoutes&&remaining>25&&now-planTime>.25&&nextJob<pending.length){
+        const [a,b]=pending[nextJob++],k=routeKey(a,b),old=routes.get(k);
+        if(!old||planTime+.65-old.at>=1.5||a.moving)prepared.set(jobKey(a,b),{x:a.x,z:a.z,y:a.y||0,at:now,cost:measureRoute(a,b)});
+      }
+      return cached;
+    }
+    allowPrepared=spreadRoutes&&key===planKey&&spike.status==='carried'&&remaining>25;
     planKey=key;planTime=now;
     for(const known of intel.values())for(const id of known.keys())if(actors.some(a=>a.id===id&&!a.alive))known.delete(id);
     const order=(a,b)=>pick(`order:${a.id}`)-pick(`order:${b.id}`);
@@ -244,6 +272,17 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
         const phase=!known&&pick(`${bot.id}:mobile`)<.4?Math.floor((now-roundStartedAt)/(10+pick(`${bot.id}:interval`)*5))%2:0;
         const radius=6+pick(`${bot.id}:depth`)*6;
         roles.set(bot.id,{role:contested?.site===held?'rotate':'anchor',siteId:held.id,goal:ring(held,index,peers.length,radius,attackSpawn,`${bot.id}:hold:${phase}`),watch:known||attackSpawn});
+      }
+    }
+    if(spreadRoutes){
+      allowPrepared=false;prepared.clear();pending=[];nextJob=0;
+      if(remaining>25&&spike.status==='carried'){
+        for(const held of sites)for(const bot of defenders)pending.push([bot,held]);
+        const commitment=plans.get(attackerTeam);
+        if(carrier)for(const held of sites){
+          if(commitment&&held.id!==commitment.siteId&&now+.65-commitment.chosenAt<7&&distance(carrier,held)>22)continue;
+          for(const p of held.plantPositions||[])pending.push([carrier,p]);
+        }
       }
     }
     cached={siteId:site.id,roles,defuserId:defuser?.id||null,recovererId:recoverer?.id||null};return cached;

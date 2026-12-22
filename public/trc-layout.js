@@ -70,8 +70,10 @@ export const TRC_WALLS=[
  [16,52,1,7,3.2,6.8], // A control room: exposed strip on the plinth.
  [8,40,2,9,3.2,9.2], // A heaven: western plinth ledge, outside the room.
  [51.84,64,.32,11,0,6.8],[61.84,64,.32,11,0,6.8], // MID stair cheeks.
+ // Staggered information bays. The counter ends face the central approach.
+ [45,81,4.4,5.4,0,5.4],[60.6,89,4.4,5.4,0,5.4],
 ].map(([x,z,w,d,base,height],i)=>({...trcRect(x,z,w,d),base,height,id:'partition-'+i}));
-export const TRC_RECEPTION={polygon:[[36,116],[74,116],[74,122],[65,122],[61,129],[49,129],[45,122],[36,122]].map(([x,z])=>[x-55,z-70]),base:0,height:4.2};
+export const TRC_RECEPTION={polygon:[[36,116],[74,116],[74,121],[65,121],[60,126.5],[50,126.5],[45,121],[36,121]].map(([x,z])=>[x-55,z-70]),base:0,height:4.2};
 export const TRC_STAIRS=[
  {id:'S1',r:[52,64,10,11],base:0,height:3.2,direction:-1},
  {id:'S2',r:[44,52,6,10],base:0,height:3.2,direction:-1},
@@ -96,7 +98,10 @@ export const TRC_DOORS=[
 ];
 export const TRC_COVERS=[
  [17,37,8,4,'container'],[29,48,7,3,'container'],[78,39,8,4,'container'],[94,49,7,4,'container'],
- [48,50,5,3,'case',3.2],[101,46,2,4,'case',-3.2]
+ [48,50,5,3,'case',3.2],[101,46,2,4,'case',-3.2],
+ [23,35,2,2,'case'],[34,46,2,2,'case'],
+ [78,43,2.3,2.2,'rack'],[94,46.5,2.2,2.5,'rack'],
+ [49.4,81,1.15,5.4,'case'],[59.45,89,1.15,5.4,'case']
 ].map(([x,z,w,d,type,base=0],i)=>({...trcRect(x,z,w,d),id:'cover-'+i,type,base,height:base+(type==='container'?2.7:1.45)}));
 export const TRC_SCREENS=[[35,33,6,.32],[100,43,4,.32]].map(r=>trcRect(...r));
 export const TRC_SITES=[

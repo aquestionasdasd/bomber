@@ -1,3 +1,4 @@
+import { particleSurface } from './graphics.js';
 import { isLobbedSkill, validThrowFlight, throwDelay } from './skill-throw.js';
 import { skillProjectilePosition } from './character-skills.js';
 import { MEND_SKILLS } from './abilities.js';
@@ -31,7 +32,7 @@ function acquireAssets(THREE){
     const geometries=new Set(),materials=new Set(),transform=new THREE.Object3D();
     const flowerMaterial=new THREE.MeshStandardMaterial({color:'#ffffff',vertexColors:true,roughness:.84,metalness:0});flowerMaterial.name='MEND botanical finish / seed, petal and leaves';
     const cloudMaterial=new THREE.MeshStandardMaterial({color:'#ffffff',vertexColors:true,roughness:1,metalness:0,side:THREE.DoubleSide,opacity:1,transparent:false,depthWrite:true});cloudMaterial.name='MEND botanical finish / opaque warm pollen';
-    const fadeMaterial=new THREE.MeshBasicMaterial({color:'#ffffff',vertexColors:true,transparent:true,opacity:1,depthWrite:false,depthTest:true,side:THREE.DoubleSide});fadeMaterial.name='MEND botanical finish / gentle translucent cues';fadeMaterial.forceSinglePass=true;
+    const fadeMaterial=particleSurface(new THREE.MeshBasicMaterial({color:'#ffffff',vertexColors:true,transparent:true,opacity:1,depthWrite:false,depthTest:true,side:THREE.DoubleSide}),'mendOpacity');fadeMaterial.name='MEND botanical finish / gentle translucent cues';fadeMaterial.forceSinglePass=true;
     fadeMaterial.onBeforeCompile=shader=>{
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float mendOpacity;\nvarying float vMendOpacity;').replace('#include <begin_vertex>','#include <begin_vertex>\nvMendOpacity=mendOpacity;');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vMendOpacity;').replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.a *= vMendOpacity;');

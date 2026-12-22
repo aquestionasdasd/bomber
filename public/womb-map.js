@@ -1,14 +1,15 @@
-import {createCollisionIndex,rampHeight} from './collision.js';
+import {createCollisionIndex,rampHeight,floorLookup} from './collision.js';
 import {createWombLighting} from './womb-lighting.js';
+import {dressClub} from './venue-graphics.js';
 import {WOMB_PLAN,WOMB_CORES,WOMB_LEVELS,WOMB_STOREY,WOMB_STAIRS,WOMB_BOUNDS,WOMB_GATES,wombPoint as P,wombRect as R,wombPolygon as polygon,wombRegion,contains,wombFloorIndex} from './womb-layout.js';
 
 // Independent four-storey club. All dimensions are the approved game proposal,
 // not an architectural survey of the real venue. The same solids drive the
 // renderer, bullets, walking and the floor-specific tactical plan.
-export function createWombMap(T,scene){
+export function createWombMap(T,scene,studio){
  const world=new T.Group();world.name='WOMB / four-floor club';scene.add(world);
  const colliders=[],mapShapes=[],batches=new Map(),materials={},surfaces=[],textures=[];
- const palette={wall:'#96949a',dado:'#343946',floor:'#737781',ceiling:'#242a34',metal:'#202a39',trim:'#bac2cf',wood:'#745e53',seat:'#4f4260',A:'#cd8d58',B:'#4dabb7',purple:'#9a78c7',light:'#dbe7fa'};
+ const palette={wall:'#797989',dado:'#292e41',floor:'#606473',ceiling:'#1b1d2e',metal:'#202a39',trim:'#bac2cf',wood:'#815747',seat:'#514061',A:'#fc9c5f',B:'#36d5e0',purple:'#ab79fd',light:'#dbe7fa'};
  for(const [key,color]of Object.entries(palette))materials[key]=new T.MeshStandardMaterial({color,roughness:key==='metal'?.46:.82,metalness:key==='metal'?.45:0,vertexColors:true});
  for(const key of ['A','B','purple','light']){materials[key].emissive=new T.Color(palette[key]);materials[key].emissiveIntensity=key==='light'?1.4:.35;}
  const paint=new T.MeshBasicMaterial({color:'#e1be8a',transparent:true,opacity:.72,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
@@ -60,6 +61,7 @@ export function createWombMap(T,scene){
  }
  const shaftHoles=WOMB_CORES.map(([x,z,w])=>R([x,z,w,5]));
  const atrium=R([10,14,14,15]);
+ const loungeEdges=[];
  for(let f=0;f<4;f++){
   const d=WOMB_PLAN[f],y=WOMB_LEVELS[f],floorCuts=[...(f?shaftHoles:[]),...(f>=2?[atrium]:[])];
   const floors=slab([WOMB_BOUNDS],floorCuts,y,`floor-${f+1}`);surfaces.push(...floors.map(r=>({...r,y})));
@@ -72,6 +74,7 @@ export function createWombMap(T,scene){
   if(f===2)surfaces.push(...slab([R([10,19.6,2.4,4.4])],[],y,'balcony').map(r=>({...r,y})));
   const air=[...d.rooms.map(R),...WOMB_CORES.map(R),...(f>=2?[atrium]:[])];
   const walls=wombRegion(air,d.cuts.map(R),true);
+  for(const [i,core] of WOMB_CORES.entries())mapShapes.push({polygon:polygon(R(core)),color:'#758793',floor:f+1,stair:`S${i+1}`});
   for(const r of walls.rectangles){physical(r,y,y+WOMB_STOREY,'building',{floor:f+1});mapShapes.push({polygon:polygon(r),color:'#53616e',kind:'building',floor:f+1});}
   // A baffle inside the atrium has no next-storey slab to close its top.
   // Cap only those exposed parts, so upper floors do not see a hollow wall
@@ -82,7 +85,9 @@ export function createWombMap(T,scene){
   }
   // One continuous exposed shell per height band, without box end seams.
   for(const [x,z,X,Z]of walls.edges){
-   quad([x,y,z],[X,y,Z],[X,y+1.02,Z],[x,y+1.02,z],'dado');
+   const lounge=f===0&&Math.min(z,Z)<13&&Math.max(z,Z)>-6;
+   if(lounge)loungeEdges.push({x,z,X,Z});
+   quad([x,y,z],[X,y,Z],[X,y+1.02,Z],[x,y+1.02,z],lounge?'wood':'dado');
    quad([x,y+1.02,z],[X,y+1.02,Z],[X,y+3.36,Z],[x,y+3.36,z],'wall');
    quad([x,y+3.36,z],[X,y+3.36,Z],[X,y+3.6,Z],[x,y+3.6,z],'ceiling');
    // Offset toward the room to avoid coplanar faces; no collision lip.
@@ -91,7 +96,13 @@ export function createWombMap(T,scene){
   }
   // Furniture stays within the approved outlines; tall baffles are already shell.
   for(const fixture of d.fixtures){if(d.cuts.some(r=>r.slice(0,4).every((v,i)=>Math.abs(v-fixture[i])<1e-6)))continue;
-   const r=R(fixture);solid(r,y,y+1.05,'seat','furniture',{floor:f+1});mapShapes.push({polygon:polygon(r),color:'#86909c',floor:f+1});
+   const r=R(fixture);
+   physical(r,y,y+1.05,'furniture',{floor:f+1});
+   faces(r,y,y+.16,'metal');
+   faces(r,y+.16,y+.93,f===0?'wood':'seat');
+   faces(r,y+.93,y+.97,f===3?'B':'A');
+   faces(r,y+.97,y+1.05,'metal');
+   mapShapes.push({polygon:polygon(r),color:'#86909c',floor:f+1});
   }
  }
  slab([WOMB_BOUNDS],[],14.4,'roof');
@@ -113,11 +124,13 @@ export function createWombMap(T,scene){
   }
  }
  for(const [core,[x,z,w]]of WOMB_CORES.entries()){
-  solid(R([x+1.95,z+1.6,.5,3.4]),0,14.16,'dado','stair-spine');
-  for(let f=0;f<3;f++){const y=WOMB_LEVELS[f]+1.8,r=R([x,z,w,1.6]);solid(r,y-.24,y,'floor','surface',{surfaceId:`s${core+1}-mid-${f+1}`});surfaces.push({...r,y});}
-  // At the terminal floor the unused upward lane ends in a visible guard.
-  solid(R([x,28.88,1.95,.12]),10.8,11.9,'metal','guard');
-  for(let f=0;f<4;f++)mapShapes.push({polygon:polygon(R([x,z,w,8])),color:'#758793',floor:f+1,stair:`S${core+1}`});
+  solid(R([x+1.95,z+1.6,.5,3.4]),0,10.8,'dado','stair-spine');
+  for(let f=0;f<3;f++){const y=WOMB_LEVELS[f]+1.8,r=R([x,z,w,1.6]);solid(r,f===0?0:y-.24,y,'floor','surface',{surfaceId:`s${core+1}-mid-${f+1}`});surfaces.push({...r,y});}
+  // Finish the underside of the terminal wall over the last half-landing
+  // and ascending flight. The middle spine already meets this wall.
+  for(const r of [R([x,z,2.45,1.6]),R([x,z+1.6,1.95,3.4])]){
+   const y=WOMB_LEVELS[3];quad([r.minX,y,r.maxZ],[r.minX,y,r.minZ],[r.maxX,y,r.minZ],[r.maxX,y,r.maxZ],'ceiling');
+  }
  }
  // A narrow, deep balcony opening. Its sill, cheeks and lintel are real solids.
  const balconyY=WOMB_LEVELS[2];
@@ -126,25 +139,42 @@ export function createWombMap(T,scene){
  solid(R([12.4,20.8,.24,2]),balconyY,balconyY+1.05,'metal','balcony-sill');
  solid(R([12.4,20.8,.24,2]),balconyY+2.05,10.8,'dado','balcony-lintel');
 
+ // Stepped fascia and recessed wash under the projecting balcony. Everything
+ // is below the sill; the clear firing window stays the same size.
+ faces(R([10,19.40,2.67,4.8]),6.81,6.955,'metal');
+ faces(R([12.60,19.41,.10,4.78]),6.955,7.12,'trim');
+ faces(R([12.48,19.45,.06,4.70]),6.78,6.81,'purple');
+ // Ceiling portals over the subfloor, getting progressively shorter at the DJ.
+ for(const [z,w] of [[10.6,13.8],[8.7,12],[6.8,10.2],[4.9,8.4]]){
+  faces(R([17-w/2,z,w,.24]),13.99,14.15,'metal');
+  faces(R([17-w/2+.06,z+.12,w-.12,.07]),13.965,13.99,'purple');
+  for(const x of [17-w/2,17+w/2-.14])faces(R([x,z,.14,.24]),13.65,13.988,'metal');
+ }
+
  function sign(text,sub,x,y,z,width=2.6,height=.7,rotation=0,color='#c4d8e4'){
   const canvas=document.createElement('canvas');canvas.width=768;canvas.height=192;
   const c=canvas.getContext('2d');c.fillStyle='#18212d';c.fillRect(0,0,768,192);c.fillStyle=color;c.font='500 66px sans-serif';c.textAlign='center';c.fillText(text,384,88);c.fillStyle='#abbac8';c.font='30px sans-serif';c.fillText(sub,384,151);
   const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;textures.push(texture);
   const material=new T.MeshBasicMaterial({map:texture}),mesh=new T.Mesh(new T.PlaneGeometry(width,height),material);mesh.position.set(x,y,z);mesh.rotation.y=rotation;mesh.name='WOMB sign / '+text;mesh.userData.solid=false;mesh.raycast=()=>{};world.add(mesh);
  }
- for(let f=0;f<4;f++)for(const [i,[x,z]]of WOMB_CORES.entries()){
-  const p=P(x+.975,z+.015);sign(`${f+1}F / S${i+1}`,f===3?'DOWN  3F':`${f===0?'ENTRY':f===1?'A  MAIN': 'LOUNGE'} / UP ${f+2}F`,p.x,WOMB_LEVELS[f]+2.65,p.z,1.8,.5,0,i?'#8bdce4':'#f1bf89');
+ for(let f=0;f<4;f++)for(const [i,[x,z,w]]of WOMB_CORES.entries()){
+  const p=P(i?x-.615:x+w+.615,z+6.7);
+  const levels=f===0?'UP 2F':f===3?'DOWN 3F':`DOWN ${f}F / UP ${f+2}F`;
+  sign(`${f+1}F / S${i+1}`,i?levels+'  >':'<  '+levels,p.x,WOMB_LEVELS[f]+2.25,p.z,1.8,.5,i?-Math.PI/2:Math.PI/2,i?'#8bdce4':'#f1bf89');
  }
- {const p=P(17,36.32);sign('WOMB','A / S1  <     >  B / S2',p.x,1.85,p.z,3.4,.85);}
+ {const p=P(17,36.32);sign('WOMB','A / S1  <     >  B / S2',p.x,1.85,p.z,2.62,.85);}
  for(const [f,title,x,z]of [[1,'MAIN FLOOR / A',17,16.42],[3,'SUB FLOOR / B',17,4.42]]){
-  const p=P(x,z);sign(title,'WOMB / WALKABLE STUDY',p.x,WOMB_LEVELS[f]+2.2,p.z,4.8,.9,0,f===1?'#f1bf89':'#8bdce4');
+  const p=P(x,z);sign(title,f===1?'AFTER HOURS   /   RESIDENT BOOTH':'ROOM 04   /   LATE SESSION',p.x,WOMB_LEVELS[f]+2.2,p.z,4.8,.9,0,f===1?'#f1bf89':'#e7accf');
  }
  // Readable club motifs: a suspended mirror ball, DJ desks and acoustic panels.
  const ball=new T.Mesh(new T.IcosahedronGeometry(.9,2),new T.MeshStandardMaterial({color:'#b9c6dc',roughness:.22,metalness:.8,flatShading:true}));ball.position.set(0,12.2,-.7);ball.name='WOMB / mirror ball';ball.userData.solid=false;ball.raycast=()=>{};world.add(ball);
  solid(R([16.97,20.27,.06,.06]),13.1,14.4,'metal','fixture');
  for(const [f,z]of [[1,16.4],[3,4.4]]){
-  const y=WOMB_LEVELS[f],r=R([14,z-.5,6,.5]);solid(r,y,y+1.05,'metal','dj-counter');
-  for(const x of [14.8,18.2]){const p=P(x,z-.18);const g=new T.Mesh(new T.BoxGeometry(1.15,.09,.28),materials.metal);g.position.set(p.x,y+1.1,p.z);g.name='WOMB / mixing desk';world.add(g);}
+  // The booth is part of the shell. Keep its cladding clear of the wall.
+  const y=WOMB_LEVELS[f];
+  faces(R([14,z+.006,6,.038]),y+.05,y+1.01,'metal');
+  faces(R([14,z+.005,6,.05]),y+1.01,y+1.05,f===1?'A':'B');
+  for(const x of [14.12,19.62])faces(R([x,z+.006,.26,.044]),y+1.06,y+2.86,'metal');
  }
  world.add(new T.AmbientLight('#c4d3e5',.9));
  for(const [x,y,z,color,intensity]of [[0,6.6,1,'#ffd6aa',18],[0,12.8,-13,'#9cd8f4',16],[-9,2.7,5,'#cfb1ed',12],[10,9.8,-1,'#a8c6fa',12]]){const l=new T.PointLight(color,intensity,15,2);l.position.set(x,y,z);world.add(l);}
@@ -181,12 +211,13 @@ export function createWombMap(T,scene){
    // Unique heights in first-seen order (as the former Set did), built in one
    // list: navigation samples this every 13 cm along each traced segment.
    const heights=[],add=y=>{if(!heights.includes(y))heights.push(y);};
-   for(const r of surfaces)if(contains(r,x,z))add(r.y);
-   for(const r of map.ramps)if(contains(r,x,z)){const y=rampHeight(r,x,z);add(y);for(const c of map.collision.query(x,z,.4))if(!c.disabled&&!c.movementRamp&&c.height>y&&c.height<=y+.22&&map.collision.overlaps(c,x,z,.4))add(c.height);}
+   for(const r of floorsNear(x,z))if(contains(r,x,z))add(r.y);
+   for(const r of rampsNear(x,z))if(contains(r,x,z)){const y=rampHeight(r,x,z);add(y);for(const c of map.collision.query(x,z,.4))if(!c.disabled&&!c.movementRamp&&c.height>y&&c.height<=y+.22&&map.collision.overlaps(c,x,z,.4))add(c.height);}
    return heights;
   }
  };
- world.updateMatrixWorld(true);map.lightingStudy=createWombLighting(T,map);
+ const floorsNear=floorLookup(surfaces),rampsNear=floorLookup(map.ramps);
+ world.updateMatrixWorld(true);map.lightingStudy=createWombLighting(T,map,studio);
  map.gates=WOMB_GATES;
  for(const g of map.gates)for(const entrance of [true,false]){
   const floor=entrance?g.from:g.to,p=entrance?g.entranceWall:g.exitWall,pad=entrance?g.entry:g.exit;
@@ -214,6 +245,7 @@ export function createWombMap(T,scene){
   mapShapes.push({polygon:polygon({minX:pad.x-.75,maxX:pad.x+.75,minZ:pad.z-.5,maxZ:pad.z+.5}),color:g.color,floor});
   callouts.push({name:'転送ゲート',floor,label:{x:pad.x,z:pad.z,text:entrance?'→ '+g.to+'F':g.from+'F 出口'}});
  }
+ map.updateVenueDisplay=dressClub(T,world,loungeEdges);
  world.updateMatrixWorld(true);
  map.syncCollapseFloors=()=>map.lightingStudy.syncCollapse(!!world.userData.bomberCollapsed);
  return map;

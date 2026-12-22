@@ -1,4 +1,5 @@
-// Approved Cycle41 translations are the only changes permitted to the old arena.
+// Validate the translations and the two resized cases before comparing the
+// old arena snapshot. A different position or any extra edit still fails.
 const assert=require('node:assert/strict');
 const MOVES=[
   {id:'a-entry-planter',index:33,dx:-20,dz:13,before:{minX:-53.5,maxX:-48.5,minZ:33.6,maxZ:36.4,height:1.24,base:0,kind:'planter'}},
@@ -28,6 +29,15 @@ function normalizedLegacyColliders(colliders){
     if(translated.polygon)translated.polygon=translated.polygon.map(([x,z])=>[x+move.dx,z+move.dz]);
     equalStructure(legacy[move.index],translated,move.id);
     legacy[move.index]=clone(move.before);
+  }
+  for(const [site,x,z,h,w,d,oldW,oldD] of [
+    ['A',-35.6,-22.4,2.55,3.6,2.1,3.2,2.4],
+    ['B',39,-8,2.5,3.9,4.4,4.8,3.8],
+  ]){
+    const role='site-cover-'+site,box=legacy.find(c=>c.layoutRole===role);
+    const bounds=(w,d)=>({minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2});
+    equalStructure(box,{...bounds(w,d),height:h,base:0,kind:'crate',layoutRole:role},role);
+    Object.assign(box,bounds(oldW,oldD));
   }
   return legacy;
 }

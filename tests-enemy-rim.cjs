@@ -110,7 +110,7 @@ async function main(){
   const {roundDanceState}=await load('victory-dance.js');
   // This rim-only fixture has no active slide effect; character labels come
   // from the same real definitions as makeBot, including its first frame.
-  const context=vm.createContext({roundDanceState,frostSlideSpeed:()=>0,reducedMotion:{matches:false},THREE,DuelistKit,CHARACTER_DEFS,createAgentModel,characterIds:roles,player:{alive:true,team:'blue'},spectatedBot:null,mode:'play',elapsed:0,match:{attackerTeam:'blue'},map:{spawnYaw:{attack:0,defend:1.93878}},bots:[],botsGroup:new THREE.Group()});
+  const context=vm.createContext({roundDanceState,renkoUnarmed:()=>false,renkoSliding:()=>false,frostSlideSpeed:()=>0,reducedMotion:{matches:false},THREE,DuelistKit,CHARACTER_DEFS,createAgentModel,characterIds:roles,player:{alive:true,team:'blue'},spectatedBot:null,mode:'play',elapsed:0,match:{attackerTeam:'blue'},map:{spawnYaw:{attack:0,defend:1.93878}},bots:[],botsGroup:new THREE.Group()});
   vm.runInContext([extract('enemyRimFor'),extract('agentEquipment'),extract('makeBot')].join('\n'),context);
   const equipment=(team,extra={})=>{context.testBot={team,...extra};return vm.runInContext('agentEquipment(testBot)',context);};
   assert.equal(equipment('red').enemyRim,true);assert.equal(equipment('blue').enemyRim,false);

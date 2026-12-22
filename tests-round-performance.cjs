@@ -83,16 +83,27 @@ async function main(){
  mod._compile(fixture.slice(0,cut)+'\nreturn {harness,copy};\n}\nmodule.exports=main;',mod.filename);
  const {harness,copy}=await mod.exports(),h=harness();h.reset();h.run('startGame()');
  const probe=`(()=>{const out={};for(const bot of bots){const ids=[];bot.group.traverse(o=>{if(o.isMesh&&/avatar/i.test(o.name))ids.push(o.geometry.uuid+'/'+[].concat(o.material)[0].uuid);});out[bot.id+':'+bot.kit.character]=ids.sort().join(',');}return out;})()`;
- check('round respawn reuses avatar geometry and materials; leaving releases them',()=>{
+ check('round respawn reuses AI models, rebinds hit surfaces and releases them on exit',()=>{
   const first=copy(h.run(probe)),ids=Object.keys(first);assert.ok(ids.length>=5,'bots present');assert.ok(ids.some(id=>first[id].length),'avatar meshes present');
-  const oldGroups=h.run('bots.map(b=>b.group)'),disposed=h.run(`(()=>{const list=[];for(const bot of bots){const original=bot.visual.dispose;bot.visual.dispose=()=>{list.push(bot.id);original();};}return list;})()`);
+  const old=h.run('bots.slice()'),disposed=h.run(`(()=>{const list=[];for(const bot of bots){const id=bot.id,original=bot.visual.dispose;bot.visual.dispose=()=>{list.push(id);original();};}return list;})()`);
+  h.run('for(const b of bots){b.hp=0;b.alive=false;b.visual.update(.1,{alive:false});b.group.visible=false;}');
   h.run(negative?'clearBots();spawnRound(false);':'spawnRound(false);');
   const second=copy(h.run(probe));assert.deepEqual(Object.keys(second),ids);
   for(const id of ids)if(first[id].length)assert.equal(second[id],first[id],id+' rebuilt its shared avatar assets');
-  assert.equal(disposed.length,ids.length,'every outgoing model is disposed exactly once');
-  for(const group of oldGroups)assert.equal(group.parent,null,'outgoing model left in the scene');
+  assert.equal(disposed.length,0);
+  const current=h.run('bots.slice()');
+  for(let i=0;i<old.length;i++){
+   const b=current[i];assert.notEqual(b,old[i]);assert.equal(b.visual,old[i].visual,'same AI model');
+   assert.ok(b.alive&&b.hp===100&&b.group.visible);assert.equal(b.visual.muzzle.visible,false);
+   const previousMeshes=new Set(b.meshes);
+   b.visual.update(0,{weapon:'atlas',alive:true});
+   assert.ok(b.meshes.some(mesh=>!previousMeshes.has(mesh)),'late-built weapon');
+   b.group.traverse(o=>{if(o.userData.bot)assert.equal(o.userData.bot,b,'hit surface owner');});
+  }
   assert.equal(h.run('botsGroup.children.length'),h.run('bots.length'));
   assert.deepEqual(copy(h.run('clearBots()')),[]);assert.equal(h.run('bots.length'),0);assert.equal(h.run('botsGroup.children.length'),0);
+  assert.equal(disposed.length,ids.length);assert.equal(new Set(disposed).size,ids.length);
+  for(const b of old)assert.equal(b.group.parent,null);
  });
  // 5. Multi-pellet shots cull whole models by bounds; the hit list must be
  //    the one the unculled ray produces (objects, order and distances).
@@ -120,6 +131,50 @@ async function main(){
    exploring=false;return {first,writes,values};})()`));
   assert.equal(result.values.timer,'∞');assert.equal(result.values['side-label'],'マップ練習');
   for(const id of Object.keys(result.writes)){assert.ok(result.first[id]<=1,id+' written '+result.first[id]+' times in one update');assert.equal(result.writes[id],result.first[id],id+' rewritten although unchanged');}
+ });
+ check('death animation finishes, then stays idle until the actor is alive again',()=>{
+  h.sandbox.forceDeadVisible=negative;
+  const calls=copy(h.run(`(()=>{const b=bots[0],update=b.visual.update;let count=0;
+   b.visual.update=(...args)=>{count++;return update(...args);};
+   try{b.alive=false;b.group.visible=true;b.death=.03;updateBots(.02);updateBots(.02);
+    const finish=count,hidden=!b.group.visible;if(forceDeadVisible)b.group.visible=true;
+    updateBots(.02);const idle=count;b.alive=true;b.group.visible=false;b.rangeTarget=true;updateBots(.02);
+    return {finish,hidden,idle,revived:count};
+   }finally{b.visual.update=update;b.rangeTarget=false;b.group.visible=true;}})()`));
+  assert.deepEqual(calls,{finish:2,hidden:true,idle:2,revived:3});
+ });
+ check('changed character and network seats rebuild only their own models',()=>{
+  const old=h.run('bots.slice()');
+  h.run(`bots[0].record.kit=new DuelistKit({character:bots[0].kit.character==='car'?'veil':'car'});
+   bots[1].record.memberId='replacement-human';spawnRound(false);`);
+  const next=h.run('bots.slice()');
+  for(const i of [0,1]){assert.notEqual(next[i].visual,old[i].visual);assert.equal(old[i].group.parent,null);}
+  assert.equal(next[1].remoteId,'replacement-human');
+  if(negative)h.run('clearBots();spawnRound(false);');
+  assert.equal(h.run('bots[2].visual')===old[2].visual,true);
+ });
+ check('reused model starts in the same visible pose as a fresh model',()=>{
+  const seat={id:'blue-1',index:1,team:'blue',kit:{character:'car'}};
+  const create=bot=>createAgentModel(T,{bot,team:bot.team,variant:bot.index,character:bot.kit.character});
+  const used=create(seat),next={...seat},fresh=create(next);
+  try{
+   used.update(.1,{moving:true,crouch:1,planting:true,weapon:'classic',firing:true});
+   used.update(.1,{ultimate:true,knives:2,shotSequence:1});
+   used.update(.05,{ultimate:true,knives:1,shotSequence:2});
+   const fan=used.group.getObjectByName('Blade storm / floating knives');
+   assert.equal(fan.userData.throwing,true);
+   used.update(.02,{alive:false});
+   if(!negative)assert.equal(used.rebindRound(next),true);
+   const spawn={alive:true,weapon:'classic',time:5,shotSequence:0};
+   used.update(0,spawn);fresh.update(0,spawn);
+   assert.equal(fan.userData.throwing,false);assert.equal(fan.visible,false);
+   function visiblePose(model){
+    const pose=[];model.group.updateMatrixWorld(true);
+    model.group.traverseVisible(o=>{if(o.isMesh)pose.push([o.name,...o.matrixWorld.elements]);});
+    return pose;
+   }
+   assert.deepEqual(visiblePose(used),visiblePose(fresh));
+  }finally{used.dispose();fresh.dispose();}
  });
  console.log(JSON.stringify({mode:negative?'negative':'positive',passed,failed,audioOutput:0}));
  process.exit(failed?1:0);

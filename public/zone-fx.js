@@ -1,3 +1,4 @@
+import { particleSurface } from './graphics.js';
 // Ground warnings and short, peripheral heat flares. Geometry and buffers are pooled;
 // absolute timestamps produce the same appearance for a late-joining client.
 export function createZoneFX(THREE) {
@@ -13,9 +14,9 @@ export function createZoneFX(THREE) {
     const feathered = Boolean(geometry.getAttribute('fxFeather'));
     const alpha = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
     alpha.setUsage(THREE.DynamicDrawUsage); geometry.setAttribute('fxOpacity', alpha); geometries.add(geometry);
-    const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide,
+    const material = particleSurface(new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide,
       depthWrite: false, depthTest: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-      vertexColors: Boolean(geometry.getAttribute('color')) });
+      vertexColors: Boolean(geometry.getAttribute('color')) }),'fxOpacity',feathered);
     material.name = `Zone cue / ${name}`; material.forceSinglePass = true;
     material.onBeforeCompile = shader => {
       shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float fxOpacity;\nvarying float vFxOpacity;'

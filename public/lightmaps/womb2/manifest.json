@@ -1,0 +1,17 @@
+{
+  "hash": "da827abf",
+  "size": 2048,
+  "density": 10.2,
+  "charts": 1854,
+  "scope": "WOMB2 complete stage",
+  "aoSize": 2048,
+  "probes": [],
+  "lights": 119,
+  "engine": "Blender 4.2 / Cycles",
+  "device": "OPTIX",
+  "samples": 256,
+  "bounces": 6,
+  "denoise": "chart-bounded Gaussian irradiance / sigma 1.200 texels",
+  "encodingScale": 0.25,
+  "assetHash": "74fa211403a1e8a4"
+}

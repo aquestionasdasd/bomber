@@ -1,3 +1,4 @@
+import { particleSurface } from './graphics.js';
 import { skillProjectilePosition } from './character-skills.js';
 import { CHARACTER_DEFS, getCharacterSkill } from './abilities.js';
 
@@ -20,7 +21,7 @@ export function createSkillSpectacle(T){
  let disposed=false,hitSequence=0;
  function batch(name,geometry,capacity,profile='motif'){
   const alpha=new T.InstancedBufferAttribute(new Float32Array(capacity),1);alpha.setUsage(T.DynamicDrawUsage);geometry.setAttribute('spectacleAlpha',alpha);geometries.add(geometry);
-  const material=new T.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:.88,side:T.DoubleSide,depthWrite:false,depthTest:true,blending:T.AdditiveBlending,toneMapped:false});material.forceSinglePass=true;material.name='Skill radiance / '+profile;
+  const material=particleSurface(new T.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:.88,side:T.DoubleSide,depthWrite:false,depthTest:true,blending:T.AdditiveBlending,toneMapped:false}),'spectacleAlpha',false,profile);material.forceSinglePass=true;material.name='Skill radiance / '+profile;
   const profiles={
    motif:'float edge=1.0-smoothstep(0.18,0.86,length(vSpectacleUv-0.5)); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.0),edge*0.38);',
    halo:'float r=length(vSpectacleUv-0.5)*2.0; float soft=exp(-r*r*6.0)*(1.0-smoothstep(0.65,1.0,r)); diffuseColor.a*=soft; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.0),exp(-r*r*65.0)*0.75);',

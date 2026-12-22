@@ -287,7 +287,7 @@ function createKit(THREE, { firstPerson = false, team = 'blue', bot = null } = {
     plateCache = null;
   }
   return { THREE, M, mesh, box, ball, tube, plate, softBox, segment, placeSegment, batchRigid, keep, meshes,
-    geometries, materials, dispose, firstPerson };
+    geometries, materials, dispose, firstPerson, setHitOwner(next){bot=next;} };
 }
 
 function buildWeapon(kit, id, parent, detailed = true) {
@@ -552,7 +552,13 @@ export function createKnifeFan(THREE, { weapon, firstPerson = false } = {}) {
     for (const material of ownedMaterials.values()) material.dispose();
   }
   group.visible = false;
-  return { group, update, dispose, materials: [...ownedMaterials.values()] };
+  function resetRound() {
+    initialized = previousActive = false;
+    flight = previousCount = 0;
+    sequence = null;
+    update(0);
+  }
+  return { group, update, dispose, resetRound, materials: [...ownedMaterials.values()] };
 }
 
 /** Model-local animation; callers keep ownership of the root's world transform. */
@@ -1105,7 +1111,20 @@ export function createAgentModel(THREE, { bot = null, team = 'red', variant = 0,
     if(activeCharacter==='nope')nopeAvatar.update();
   }
   update(0, { alive: true, character });
+  // Keep GPU resources, never the previous round's simulation actor. Both
+  // existing meshes and equipment lazily built later need the new hit owner.
+  function rebindRound(next){
+    if(disposed||!bot||next.id!==bot.id||next.team!==team||next.index!==variant||next.kit.character!==activeCharacter)return false;
+    group.traverse(o=>{if(o.userData.bot===bot)o.userData.bot=next;});
+    kit.setHitOwner(next);bot=next;
+    moveBlend=interactBlend=fireKick=flashTimer=deathTime=throwClock=0;
+    wasFiring=ultimate=unarmed=false;lastShotSequence=null;
+    knifeFan?.resetRound();
+    carAvatar?.resetRound();
+    group.visible=true;group.rotation.set(0,0,0);group.scale.set(1,1,1);
+    return true;
+  }
   function dispose() { if (disposed) return; disposed = true; group.removeFromParent(); enemyRim.dispose(); renkoAvatar?.dispose(); sunflowerAvatar?.dispose(); starMascotAvatar?.dispose(); solderAvatar?.dispose(); iagnuAvatar?.dispose(); onoAvatar?.dispose(); grassBlockAvatar?.dispose(); nopeAvatar?.dispose(); duckAvatar?.dispose(); catAvatar?.dispose();carAvatar?.dispose();nobiAvatar?.dispose();japanAvatar?.dispose();capAvatar?.dispose();urchinAvatar?.dispose();onnaraAvatar?.dispose(); knifeFan?.dispose(); kit.dispose(); finishes.release(); }
   return { group, head, meshes: kit.meshes, muzzle, armL: leftArm.root, armR: rightArm.root,
-    legL: leftLeg.root, legR: rightLeg.root, ownedMaterials, update, dispose };
+    legL: leftLeg.root, legR: rightLeg.root, ownedMaterials, update, dispose, rebindRound };
 }

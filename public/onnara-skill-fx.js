@@ -23,11 +23,11 @@ export function createOnnaraSkillFX(T) {
   const noHit=o=>{o.raycast=()=>{};return o;};
   function makeRoot(e){const root=new T.Group();root.name=e.type+' / visible star sigil';const lines=noHit(new T.LineSegments(shapes[e.type],colors[e.type]));root.add(lines);const core=noHit(new T.Mesh(gem,gold));core.name='star core';root.add(core);root.userData.core=core;group.add(root);return root;}
   function makeLink(e){const root=new T.Group();root.name='星座裁定 / impact tether';const start=new T.Vector3(...e.link.slice(0,3)),end=new T.Vector3(...e.link.slice(3,6)),direction=end.clone().sub(start),length=direction.length();root.position.copy(start).add(end).multiplyScalar(.5);if(length>1e-8)root.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),direction.normalize());for(const[r,m]of[[.065,gold],[.022,white]]){const shaft=noHit(new T.Mesh(beam,m));shaft.scale.set(r,length,r);root.add(shaft);}root.userData.at=e.link[6];group.add(root);return root;}
-  function update(events,now,{actors=[],reducedMotion=false}={}) {
+  function update(events,now,{actors=[],findActor=id=>actors.find(actor=>actor.id===id),reducedMotion=false}={}) {
     if(disposed)return;
     const seen=new Set();
     for(const e of events){if(!shapes[e.type]||e.type==='onnara-orb'&&e.flight>0)continue;
-      const actor=actors.find(a=>a.id===(e.targetId||e.sourceId));if(e.type!=='onnara-orb'&&!actor?.alive)continue;
+      const actor=findActor(e.targetId||e.sourceId);if(e.type!=='onnara-orb'&&!actor?.alive)continue;
       seen.add(e.id);let root=items.get(e.id);if(!root){root=makeRoot(e);items.set(e.id,root);}
       const orb=e.type==='onnara-orb',hover=e.type==='onnara-hover'||e.type==='onnara-jump',chain=e.type==='onnara-chain';
       root.position.set(orb?e.x:actor.x,orb?e.y+1.65:(actor.y||0)+(hover?.08:chain?1.22:2.12)-(hover?0:(actor.crouch||0)*.55),orb?e.z:actor.z);

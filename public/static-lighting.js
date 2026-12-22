@@ -1,3 +1,4 @@
+import { graphics, studioSurface } from './graphics.js';
 // Full-stage UVs preserve all existing triangles and collision. Only the metal
 // batches are partitioned for local reflection probes, without cutting surfaces.
 export function createStaticLighting(T,world,lights,{config,bake,prefix,root,metalName,probeAt,tint=true,accept=()=>true,signatureExtra=''}){
@@ -14,8 +15,41 @@ export function createStaticLighting(T,world,lights,{config,bake,prefix,root,met
   let first=true;const name=mesh.name,base=mesh.material;
   for(const [id,data]of byProbe){const m=first?mesh:new T.Mesh();if(first)mesh.geometry.dispose();m.geometry=geometry(data);m.material=base;m.name=name+' / probe '+id;m.userData.trcProbe=id;m.castShadow=true;m.receiveShadow=true;if(!first)world.add(m);first=false;}
  }
+ // Offline atlas metadata is shared by both editions. A changed position,
+ // material, fixture, or studio revision must never silently use stale lighting.
+ const candidates=world.children.filter(mesh=>mesh.isMesh&&mesh.name.startsWith(prefix)&&accept(mesh)&&
+   !mesh.geometry.index&&mesh.geometry.attributes.normal&&!(mesh.material.emissiveIntensity>1));
+ let fingerprint=2166136261;
+ function feed(v){fingerprint=Math.imul(fingerprint^v,16777619)>>>0;}
+ for(const m of candidates){
+   for(const key of ['position','normal']){
+     const attr=m.geometry.attributes[key].array;
+     const words=new Uint32Array(attr.buffer,attr.byteOffset,attr.length);
+     for(let i=0;i<words.length;i++)feed(words[i]);
+   }
+ }
+ const geometryKey=fingerprint.toString(16);
+ for(const c of JSON.stringify([config,lights,candidates.map(m=>[m.name,m.material.color.toArray()]),signatureExtra]))feed(c.charCodeAt(0));
+ const inputKey=fingerprint.toString(16);
+ const cached=graphics.atlases?.[geometryKey];
+ let density=config.density,hash,chartCount;
+ const fast=!!(cached&&cached.signatures[inputKey]&&cached.uv.length===candidates.length);
+ if(fast){
+   hash=cached.signatures[inputKey];
+   density=cached.density;chartCount=cached.charts;
+   for(const [index,mesh] of candidates.entries()){
+     const encoded=cached.uv[index];
+     if(encoded){
+       const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(encoded):Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+       const values=new Uint16Array(bytes.buffer);
+       if(values.length!==mesh.geometry.attributes.position.count*2)throw Error('Stale atlas '+mesh.name);
+       mesh.geometry.setAttribute('uv1',new T.BufferAttribute(values,2,true));
+     }
+     groups.push({mesh,base:mesh.material,name:mesh.name,probe:mesh.userData.trcProbe||'mid',data:!!encoded});
+   }
+ }else{
  const bucket=()=>({position:[],normal:[],uv:[],chart:[]});
- for(const mesh of [...world.children]){
+ for(const mesh of candidates){
   if(!mesh.isMesh||!mesh.name.startsWith(prefix)||!accept(mesh)||mesh.geometry.index||!mesh.geometry.attributes.normal||mesh.material.emissiveIntensity>1)continue;
   const attrs=mesh.geometry.attributes,base=mesh.material,baked=bucket();
   if(metalName(mesh.name)){groups.push({mesh,base,name:mesh.name,probe:mesh.userData.trcProbe||'mid'});continue;}
@@ -43,20 +77,27 @@ export function createStaticLighting(T,world,lights,{config,bake,prefix,root,met
   // vertex order; all triangles and normals remain exactly where they were.
   groups.push({mesh,base,data:baked,name:mesh.name,probe:mesh.userData.trcProbe||'mid'});
  }
- let density=config.density;
+
  function pack(){let x=padding,y=padding,row=0;for(const c of [...charts].sort((a,b)=>(b.max[1]-b.min[1])-(a.max[1]-a.min[1])||a.id-b.id)){
   c.w=Math.max(3,Math.ceil((c.max[0]-c.min[0])*density));c.h=Math.max(3,Math.ceil((c.max[1]-c.min[1])*density));
   if(c.w+2*padding>size)return false;if(x+c.w+padding>size){x=padding;y+=row+2*padding;row=0;}if(y+c.h+padding>size)return false;
   c.x=x;c.y=y;x+=c.w+2*padding;row=Math.max(row,c.h);
  }return true;}
  while(!pack()){density*=.85;if(density<2)throw Error('Static lightmap atlas overflow');}
- let hash=2166136261;const digest=n=>{const value=Math.round(n*1e5);hash=Math.imul(hash^value,16777619)>>>0;};
+ hash=2166136261;const digest=n=>{const value=Math.round(n*1e5);hash=Math.imul(hash^value,16777619)>>>0;};
  for(const group of groups){if(!group.data){for(const n of group.mesh.geometry.attributes.position.array)digest(n);continue;}const uv=[];for(const {v,chart:c}of group.data.chart){const d=sub(v.p,c.origin);uv.push((c.x+.5+(dot(d,c.u)-c.min[0])/(c.max[0]-c.min[0])*Math.max(0,c.w-1))/size,(c.y+.5+(dot(d,c.v)-c.min[1])/(c.max[1]-c.min[1])*Math.max(0,c.h-1))/size);}
   if(uv.length!==group.mesh.geometry.attributes.position.count*2)throw Error('Static chart vertex mismatch: '+group.name);
-  group.mesh.geometry.setAttribute('uv1',new T.Float32BufferAttribute(uv,2));for(const n of [...group.data.position,...uv])digest(n);delete group.data.chart;
+  group.mesh.geometry.setAttribute('uv1',new T.Float32BufferAttribute(uv,2));
+  for(const n of group.data.position)digest(n);
+  for(const n of uv)digest(n);
+  // Exporters only need to distinguish mapped surfaces from probe meshes.
+  // The packed geometry already owns the vertex data for this cached map.
+  group.data=true;
  }
  for(const c of JSON.stringify({config,lights,materials:groups.map(g=>[g.name,g.base.color.toArray()])}))digest(c.charCodeAt(0));
  for(const c of signatureExtra)digest(c.charCodeAt(0));
+   chartCount=charts.length;
+ }
  const signature=hash.toString(16),compatible=signature===bake.hash;let enabled=true,ready=false,error=null,collapsed=false;
  const assets=[];
  const update=()=>{for(const g of groups)g.mesh.material=enabled&&ready&&!collapsed?g.study:g.base;};
@@ -67,7 +108,7 @@ export function createStaticLighting(T,world,lights,{config,bake,prefix,root,met
    // and dynamic lighting instead of projecting undersampled triangle charts.
    const mat=metal?g.base.clone():new T.MeshBasicMaterial({color,map:g.base.map,lightMap:light,lightMapIntensity:config.diffuseIntensity/(bake.encodingScale||1),aoMap:ao,aoMapIntensity:config.aoIntensity});
    if(metal){mat.envMap=environments[g.probe];mat.envMapIntensity=config.reflectionIntensity;}
-   mat.name=prefix+'baked lighting';g.study=mat;
+   mat.name=prefix+'baked lighting';g.study=studioSurface(mat,prefix.startsWith('WOMB'));
   }ready=true;update();
  }
  let promise=Promise.resolve(false);
@@ -85,5 +126,5 @@ export function createStaticLighting(T,world,lights,{config,bake,prefix,root,met
    prepare(light,ao,environments);return true;
   }).catch(e=>{error=String(e.message||e);for(const asset of assets)asset.dispose();return false;});
  }else if(!compatible)error='Bake does not match geometry';
- return {groups,lights,config,charts:charts.length,atlas:charts.map(c=>({x:c.x,y:c.y,w:c.w,h:c.h,rectangular:c.rectangular})),size,density,hash:signature,compatible,promise,get ready(){return ready;},get error(){return error;},get enabled(){return enabled;},setEnabled(value){enabled=!!value;update();},syncCollapse(value){collapsed=!!value;update();}};
+ return {groups,lights,config,fast,geometryKey,inputKey,charts:chartCount,atlas:charts.map(c=>({x:c.x,y:c.y,w:c.w,h:c.h,rectangular:c.rectangular})),size,density,hash:signature,compatible,promise,get ready(){return ready;},get error(){return error;},get enabled(){return enabled;},setEnabled(value){enabled=!!value;update();},syncCollapse(value){collapsed=!!value;update();}};
 }

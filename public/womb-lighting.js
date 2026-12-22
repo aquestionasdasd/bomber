@@ -1,9 +1,11 @@
+import {relight} from './studio.js';
+import {WOMB2_BAKE} from './womb2-bake.js';
 import {createStaticLighting} from './static-lighting.js';
 import {WOMB_BAKE} from './womb-bake.js';
 import {WOMB_LIGHTING_CONFIG as config} from './womb-lighting-config.js';
 import {WOMB_PLAN,WOMB_CORES,WOMB_LEVELS,wombPoint as P,wombRect as R,contains} from './womb-layout.js';
 
-export function createWombLighting(T,map){
+export function createWombLighting(T,map,studio){
  const {world,colliders}=map,lights=[],lampPositions=[];
  const lamp=(x,y,z,w,d)=>{const a=[x-w/2,y,z-d/2],b=[x+w/2,y,z-d/2],c=[x+w/2,y,z+d/2],e=[x-w/2,y,z+d/2];lampPositions.push(...a,...b,...c,...a,...c,...e);};
  world.updateMatrixWorld(true);
@@ -25,8 +27,9 @@ export function createWombLighting(T,map){
   const mount=hit.point.y-.045;
   if(lights.some(l=>Math.abs(l.position[1]-mount)<.6&&Math.hypot(l.position[0]-p.x,l.position[2]-p.z)<3.25))continue;
   const tall=mount-y>5,f=Math.round(y/3.6),width=tall?2.6:1.15,depth=tall?.5:.24;
-  const color=tall?[1,.78,.56]:f===3?[.7,.88,1]:f===1?[1,.87,.72]:[.87,.83,1];
-  lights.push({position:[p.x,mount-.012,p.z],width,depth,energy:tall?900:85,color});
+  const color=tall?(x<17?[.32,.53,1]:[.94,.37,1]):f===3?(x<17?[1,.31,.64]:[.34,.62,1]):f===1?[1,.77,.58]:
+   f===0&&z<34?[1,.57,.27]:f===2&&z<27?[.64,.51,1]:[.79,.87,1];
+  lights.push({position:[p.x,mount-.012,p.z],width,depth,energy:tall?780:95,color});
   lamp(p.x,mount,p.z,width,depth);
  }
  // A second level of light inside the stair shafts makes the half-landings
@@ -46,6 +49,6 @@ export function createWombLighting(T,map){
  // A geometry or emissive-material change must never silently reuse stale light.
  world.updateMatrixWorld(true);let signatureExtra='';
  for(const m of world.children)if(m.isMesh&&m.name.startsWith('WOMB / '))signatureExtra+=JSON.stringify([m.name,Array.from(m.geometry.attributes.position.array),m.matrixWorld.elements,m.material.color?.toArray(),m.material.emissive?.toArray(),m.material.emissiveIntensity]);
- const study=createStaticLighting(T,world,lights,{config,bake:WOMB_BAKE,prefix:'WOMB / ',root:new URL('./lightmaps/womb/',import.meta.url),metalName:()=>false,probeAt:()=>null,tint:false,accept:m=>m.userData.wombBake===true,signatureExtra});
+ const study=createStaticLighting(T,world,relight(lights,studio,true),{config,bake:studio?WOMB2_BAKE:WOMB_BAKE,prefix:'WOMB / ',root:new URL(studio?'./lightmaps/womb2/':'./lightmaps/womb/',import.meta.url),metalName:()=>false,probeAt:()=>null,tint:false,accept:m=>m.userData.wombBake===true,signatureExtra:signatureExtra+(studio?.revision||'')});
  study.label='WOMB';return study;
 }

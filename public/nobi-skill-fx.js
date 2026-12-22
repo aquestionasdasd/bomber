@@ -19,11 +19,11 @@ export function createNobiSkillFX(T,camera=null){
   let boundary=null;if(area){boundary=mesh(ring,['nobi-bell','nobi-toolbox'].includes(type)?gold:type==='nobi-whisker'?blue:white);boundary.rotation.x=Math.PI/2;root.add(boundary);}
   return{root,symbol,boundary};
  }
- function update(events,now,{actors=[],showHand=true,reducedMotion=false,externalProps=false}={}){
+ function update(events,now,{actors=[],findActor=id=>actors.find(actor=>actor.id===id),showHand=true,reducedMotion=false,externalProps=false}={}){
   const age=now-throwStarted;handGroup.visible=!!camera&&showHand&&age>=0&&age<.24;const t=Math.max(0,Math.min(1,age/.24));if(handGroup.visible){handGroup.position.set(.22,-.3+(reducedMotion?0:Math.sin(t*Math.PI)*.08),-.5-t*.18);handGroup.rotation.set(reducedMotion?0:-t*.65,.2,-.16);}
   const seen=new Set();for(const e of events.slice(0,20)){
    if(!e.type.startsWith('nobi-')||now<e.startedAt||now>=e.endsAt)continue;
-   const area=['nobi-bell','nobi-whisker','nobi-toolbox','nobi-collar'].includes(e.type),target=area?null:actors.find(a=>a.id===(e.targetId||e.sourceId));
+   const area=['nobi-bell','nobi-whisker','nobi-toolbox','nobi-collar'].includes(e.type),target=area?null:findActor(e.targetId||e.sourceId);
    if(!area&&!target?.alive)continue;
    const point=area?skillProjectilePosition(e,now):{x:target.x,y:(target.y||0)+(e.type==='nobi-tool'?1:2.02)-(target.crouch||0)*.55,z:target.z};if(!point)continue;
    seen.add(e.id);let item=items.get(e.id);if(!item){item=make(e.type,area);items.set(e.id,item);group.add(item.root);}

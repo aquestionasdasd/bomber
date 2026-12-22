@@ -33,6 +33,7 @@ export function createBuildingCollapse(T,map){
   let active=false,disposed=false,startTime=0;
   function hideArchitecture(){
     if(world)world.userData.bomberCollapsed=true;
+    if(map.collapseFloor)map.collapseFloor.visible=true;
     for(const {node,indices}of entries){
       if(node.isInstancedMesh){const hidden=node.userData.bomberBrokenInstances??=new Set();for(const i of indices){node.setMatrixAt(i,zero);hidden.add(i);}node.instanceMatrix.needsUpdate=true;node.boundingBox=null;node.boundingSphere=null;}
       else{node.visible=false;node.userData.bomberHidden=true;}
@@ -75,6 +76,7 @@ export function createBuildingCollapse(T,map){
   function reset(){
     if(active){
       if(world)world.userData.bomberCollapsed=false;
+      if(map.collapseFloor)map.collapseFloor.visible=false;
       for(const {node,indices,matrices,visible}of entries){
         if(node.isInstancedMesh){for(let j=0;j<indices.length;j++)node.setMatrixAt(indices[j],matrices[j]);node.userData.bomberBrokenInstances?.clear();node.instanceMatrix.needsUpdate=true;node.boundingBox=null;node.boundingSphere=null;}
         else{node.visible=visible;delete node.userData.bomberHidden;}

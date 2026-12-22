@@ -1,4 +1,5 @@
-import {createCollisionIndex,rampHeight} from './collision.js';
+import {installStudio} from './studio.js';
+import {createCollisionIndex,rampHeight,floorLookup} from './collision.js';
 import {createBusDestruction} from './bus-destruction.js';
 import {createTrafficClock,createBusModels,ovalRoute} from './bus-traffic.js';
 import {createHirakataModel} from './hirakata-complete-render.js';
@@ -8,7 +9,61 @@ import {HIRAKATA_A_COVER,createHirakataSiteCover} from './hirakata-site-cover.js
 // The approved reference model and its walking geometry share one coordinate
 // transform: Blender (x,y,z) -> game (x,z,-y). Metres are visual estimates.
 const rect=(x,z,w,d)=>[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]];
-export function createHirakataMap(T,scene){
+
+// Flush enamel bands share a draw per destructible module. Keep the station
+// lettering and the yellow tactile line clear. Coordinates are in world metres.
+function stationBands(T,groups){
+ let count=0;
+ const teal='#11857e',navy='#20485e',gold='#fbad4f',pale='#fff0c9';
+ function batch(owner,draw){
+  const points=[],colors=[];
+  draw((a,b,c,d,color)=>{
+   const tint=new T.Color(color);
+   for(const p of [a,b,c,a,c,d]){points.push(...p);colors.push(tint.r,tint.g,tint.b);}
+  });
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  const mesh=new T.Mesh(g,new T.MeshBasicMaterial({vertexColors:true}));
+  mesh.name=owner+' / wayfinding';
+  mesh.userData={solid:false,hirakataModule:owner,preserveGround:false};
+  mesh.raycast=()=>{};
+  groups.get(owner).attach(mesh);
+  count++;
+ }
+ batch('Station_upper_Roof',quad=>{
+  for(const side of [-1,1]){
+   const x=side<0?-46:26;
+   for(let i=0;i<14;i++){
+    const a=x+i*1.48,b=a+1.19,y=14.7+Math.cos(i*.54)*1.03;
+    const z=14.973;
+    quad([a,y,z],[b,y,z],[b,19.66,z],[a,19.66,z],i%6===0?gold:i%3?teal:navy);
+    quad([a,13.64,z],[b,13.64,z],[b,y-.15,z],[a,y-.15,z],navy);
+   }
+  }
+ });
+ batch('South_pedestrian_deck',quad=>{
+  const y=6.432;
+  for(const x of [6.46,9.64]){
+   for(let i=0;i<8;i++){
+    const z=73-i*3;
+    quad([x,y,z],[x+.1,y,z],[x+.1,y,z-2.62],[x,y,z-2.62],teal);
+    for(const side of [-1,1]){
+     const a=x+.05+Math.min(0,side*.44),b=a+.44;
+     const za=z-.3-side*.18,zb=z-.3+side*.18;
+     quad([a,y,za],[b,y,zb],[b,y,zb-.2],[a,y,za-.2],i%3===0?gold:navy);
+    }
+   }
+  }
+  for(const x of [3.5,20])for(const z of [76,83]){
+   for(const [lo,hi,color]of [[6.42,7.4,navy],[7.4,7.54,pale],[7.54,8.83,teal],[8.83,8.98,gold]]){
+    quad([x-.235,lo,z+.34],[x+.235,lo,z+.34],[x+.235,hi,z+.34],[x-.235,hi,z+.34],color);
+   }
+  }
+ });
+ return count;
+}
+export function createHirakataMap(T,scene,studio){
  const rendered=createHirakataModel(T),world=rendered.world;scene.add(world);
  const bounds={minX:-98,maxX:98,minZ:-123,maxZ:183},colliders=[],mapShapes=[],ramps=[],ownership=new Map();
  const groups=rendered.groups,groupNames=[...groups.keys()].sort((a,b)=>b.length-a.length);
@@ -94,6 +149,12 @@ export function createHirakataMap(T,scene){
  try{siteCover=createHirakataSiteCover(T,rendered.surfaceFinish);}
  catch(error){rendered.dispose();throw error;}
  for(const spec of HIRAKATA_A_COVER){const root=siteCover.groups.get(spec.id);world.add(root);groups.set(spec.id,root);box(spec.id,spec.x,spec.z,spec.w,spec.d,0,spec.h,'building',spec.id);}
+ if(studio)installStudio(T,'hirakata',{world},{groups,add});
+ const bandCount=stationBands(T,groups);
+ // Only the static venue is frozen. Buses and debris are created below.
+ // Structural damage toggles visibility; module transforms remain unchanged.
+ world.updateMatrixWorld(true);
+ world.traverse(o=>{if(o.isMesh)o.matrixAutoUpdate=false;});
  const collision=createCollisionIndex(colliders,12);
  const damageGroups=[];
  for(const[name,root]of groups){const nodes=[];root.traverse(n=>{if(n.isMesh&&!n.userData.preserveGround)nodes.push(n)});const own=ownership.get(name);if(!nodes.length||!own?.colliders.length)continue;damageGroups.push({id:name,parts:[],nodes,colliders:own.colliders,shapes:own.shapes,ramps:own.ramps,bounds:own.colliders,structural:true});}
@@ -110,7 +171,21 @@ export function createHirakataMap(T,scene){
  const landmarks=[['south','南口',-24,20,0,0],['central','中央改札',-24,10,6.4,0],['east','東改札',35,10,6.4,0],['passage','南北自由通路',-24,10,0,0],['link','屋外連絡通路',-10,17,7.1,1.57],['north','北口広場',-22,-31,0,0],['north-deck','北口デッキ',-22,-23,7.2,-1],['tsite','T-SITE・南デッキ',8,45,6.4,Math.PI],['park','公園・曲線橋',-2,147,0,0]].map(([id,name,x,z,y,yaw])=>({id,name,x,z,y,yaw}));
  const points=a=>a.map(([x,z,y=0])=>({x,z,y}));
  const lanes=[{id:'bus',name:'西側街路',points:points([[-20,173],[-44,126],[-74,110],[-74,30],[-65,-19],[-24,-23],[35,6,6.4]])},{id:'mid',name:'南北自由通路',points:points([[0,173],[0,120],[0,64],[-24,26],[-24,-23],[35,6,6.4]])},{id:'mewe',name:'東側街路',points:points([[0,173],[81,130],[84,31],[84,-20],[34,-24],[35,6,6.4]])}];
- function walkHeights(x,z){const heights=[0];for(const c of collision.query(x,z,0)){if(c.disabled||!['surface','stairs'].includes(c.kind)||!collision.overlaps(c,x,z,0))continue;const h=c.movementRamp?rampHeight(c.movementRamp,x,z):c.height;if(!heights.some(v=>Math.abs(v-h)<.005))heights.push(h);}return heights;}
+ let floorRevision=-1,floorsNear;
+ function walkHeights(x,z){
+  const revision=collision.revision;
+  if(floorRevision!==revision){
+   floorsNear=floorLookup(colliders.filter(c=>c.kind==='surface'||c.kind==='stairs'));
+   floorRevision=revision;
+  }
+  const heights=[0];
+  for(const c of floorsNear(x,z)){
+   if(c.disabled||!collision.overlaps(c,x,z,0))continue;
+   const h=c.movementRamp?rampHeight(c.movementRamp,x,z):c.height;
+   if(!heights.some(v=>Math.abs(v-h)<.005))heights.push(h);
+  }
+  return heights;
+ }
  // Route hints only order searches; the navigator still checks support, rails,
  // headroom and traffic on every segment, including after structural damage.
  // The attack spawn sits beside the opened South_pedestrian_deck stair. The
@@ -128,5 +203,5 @@ export function createHirakataMap(T,scene){
  return {id:'hirakata',name:'枚方市駅',shortName:'HIRAKATASHI',world,bounds,combatBounds:{...bounds},minY:0,maxActorY:100,layeredNavigation:true,walkHeights,navigationStairHints,colliders,collision,ramps,mapShapes,destruction,traffic,busModels,sites,teamSpawns,spawn:{...teamSpawns.attack[0],yaw:0},practiceSpawn:{...teamSpawns.attack[0],yaw:0},enemySpawns:teamSpawns.defend,spawnYaw:{attack:0,defend:Math.PI},
   buyAreas:{attack:{minX:5,maxX:11,minZ:72,maxZ:89,minY:6.4},defend:{minX:-98,maxX:98,minZ:-123,maxZ:-106}},lanes,callouts,zones:callouts.map(c=>({name:c.name,x:c.label.x,z:c.label.z,radius:18})),landmarks,
   menuCamera:{position:[-145,105,195],target:[0,13,35]},rangeArea:{spawn:{x:-24,z:14,y:0,yaw:0},targets:[{x:-24,z:-5},{x:-24,z:-10},{x:-26,z:-13},{x:-22,z:-13}]},routeCopy:'南口A / 2階東改札前B / 自由通路・デッキ',
-  origin:{lat:34.815,lon:135.649},visualReady:Promise.resolve(),renderLighting:{hemisphere:.45,sun:2.6},modelRevision:'hirakata-complete-20261103',sourceModel:rendered.provenance,stats:{mode:'arena',width:196,depth:306,area:59976,combatWidth:196,combatDepth:306,sites:2,routes:3,collisionShapes:colliders.length,renderBatches:rendered.meshCount+siteCover.meshCount,trafficBuses:4},layout:{version:7,siteEntries:{A:{x:-24,z:22},B:{x:35,z:6,y:6.4}}}};
+  origin:{lat:34.815,lon:135.649},visualReady:Promise.resolve(),renderLighting:{hemisphere:.45,sun:2.6},modelRevision:'hirakata-complete-20261103',sourceModel:rendered.provenance,stats:{mode:'arena',width:196,depth:306,area:59976,combatWidth:196,combatDepth:306,sites:2,routes:3,collisionShapes:colliders.length,renderBatches:rendered.meshCount+siteCover.meshCount+bandCount,trafficBuses:4},layout:{version:7,siteEntries:{A:{x:-24,z:22},B:{x:35,z:6,y:6.4}}}};
 }

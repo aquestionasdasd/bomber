@@ -1,3 +1,4 @@
+import { graphics, nodeCopy } from './graphics.js';
 import { createWeaponModel, createEquipmentSurface, createKnifeFan } from './agent-model.js';
 
 // Only the hands change; gun finishes, sleeves, animation and grip stay owned
@@ -21,8 +22,11 @@ export function createViewmodel(THREE, camera) {
   const geometries = new Set(), materials = new Set(), models = new Map();
   const keep = geometry => (geometries.add(geometry), geometry);
   function material(color, roughness = .8, metalness = .04, glow = .17) {
-    const result = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow,
-      roughness, metalness, depthTest: true, depthWrite: true, transparent: true, fog: false });
+    const result = nodeCopy(new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow,
+      roughness, metalness, depthTest: true, depthWrite: true, transparent: true, fog: false }));
+    // WebGPU cannot clear the depth attachment inside the equipment draw.
+    // Reserve the nearest depth range and keep the hands and sights ordered.
+    if(graphics.T)result.depthNode=graphics.T.TSL.positionView.z.negate().mul(.008);
     materials.add(result); return result;
   }
   const M = {
@@ -215,6 +219,7 @@ export function createViewmodel(THREE, camera) {
   // while the hands, magazine, sights and receiver correctly occlude each other.
   let depthFrame = -1, depthRenderer = null;
   function prepareEquipmentDepth(renderer) {
+    if(renderer.isWebGPURenderer)return;
     if (depthRenderer !== renderer || depthFrame !== renderer.info.render.frame) {
       renderer.clearDepth(); depthRenderer = renderer; depthFrame = renderer.info.render.frame;
     }

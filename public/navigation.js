@@ -163,30 +163,56 @@ function createGridNavigation(map, CELL = 1) {
   // over moving traffic would discard every field a quarter second later).
   const useFields = !!map.navigationFields && !overlay;
   const fields = new Map(), demand = new Map(), FIELD_LIMIT = 24;
-  function field(root) {
-    if (fields.has(root)) { const f = fields.get(root); fields.delete(root); fields.set(root, f); return f; }
-    const dist = new Float32Array(count).fill(Infinity), from = new Int32Array(count).fill(-1);
-    const heapIds = new Int32Array(count * 4), heapCost = new Float32Array(count * 4); let size = 0;
+  // Grow the reverse search only as far as the requesting actor. The next
+  // bot resumes the same frontier, including ties, instead of paying for
+  // every street in the city on the second request for a nearby goal.
+  function field(root, target) {
+    let f=fields.get(root);
+    if(f){
+      fields.delete(root);
+      fields.set(root,f);
+      if(!f.size||f.settled[target])return f;
+    }else{
+      f={dist:new Float32Array(count).fill(Infinity),from:new Int32Array(count).fill(-1),
+        settled:new Uint8Array(count),heapIds:new Int32Array(512),heapCost:new Float32Array(512),size:1};
+      f.dist[root]=0;
+      f.heapIds[0]=root;
+      fields.set(root,f);
+      if(fields.size>FIELD_LIMIT)fields.delete(fields.keys().next().value);
+    }
+    const {dist,from,settled}=f;
+    let {heapIds,heapCost,size}=f;
     const up = (i) => { const id = heapIds[i], c = heapCost[i]; while (i) { const p = (i - 1) >> 1; if (heapCost[p] <= c) break; heapIds[i] = heapIds[p]; heapCost[i] = heapCost[p]; i = p; } heapIds[i] = id; heapCost[i] = c; };
     const take = () => {
       const id = heapIds[0], lastId = heapIds[--size], lastCost = heapCost[size]; let i = 0;
       while (i * 2 + 1 < size) { let c = i * 2 + 1; if (c + 1 < size && heapCost[c + 1] < heapCost[c]) c++; if (heapCost[c] >= lastCost) break; heapIds[i] = heapIds[c]; heapCost[i] = heapCost[c]; i = c; }
       heapIds[i] = lastId; heapCost[i] = lastCost; return id;
     };
-    dist[root] = 0; heapIds[0] = root; heapCost[0] = 0; size = 1;
     while (size) {
       const cost = heapCost[0], at = take();
       if (cost > dist[at]) continue;
+      settled[at]=1;
       const flags = staticEdges(at);
       for (let k = 0; k < dirs.length; k++) {
         if (!(flags & (1 << k))) continue;
         const next = at + dirs[k][0] + dirs[k][1] * width, value = cost + (k < 4 ? CELL : SQRT2 * CELL);
-        if (value + EPS < dist[next]) { dist[next] = value; from[next] = at; if (size < heapIds.length) { heapIds[size] = next; heapCost[size] = value; up(size++); } }
+        if (value + EPS >= dist[next]) continue;
+        dist[next]=value;
+        from[next]=at;
+        if(size===heapIds.length){
+          const ids=new Int32Array(size*2),costs=new Float32Array(size*2);
+          ids.set(heapIds);costs.set(heapCost);
+          heapIds=f.heapIds=ids;
+          heapCost=f.heapCost=costs;
+        }
+        heapIds[size]=next;heapCost[size]=value;up(size++);
       }
+      // Include the last node's outgoing edges before suspending the search.
+      if(at===target)break;
     }
-    const result = { dist, from };
-    fields.set(root, result); if (fields.size > FIELD_LIMIT) fields.delete(fields.keys().next().value);
-    return result;
+    f.size=size;
+    if(!size)f.heapIds=f.heapCost=f.settled=null;
+    return f;
   }
   function route(start, finish) {
     if (useFields) {
@@ -195,7 +221,7 @@ function createGridNavigation(map, CELL = 1) {
       const seen = (demand.get(start) || 0) + 1; demand.set(start, seen);
       if (demand.size > 4096) demand.delete(demand.keys().next().value);
       if (seen >= 2 || fields.has(start)) {
-        const f = field(start);
+        const f = field(start,finish);
         if (!Number.isFinite(f.dist[finish])) return [];
         const chain = []; for (let node = finish; node >= 0; node = f.from[node]) chain.push(node);
         return chain.reverse();
@@ -289,6 +315,7 @@ function createGridNavigation(map, CELL = 1) {
 export function createNavigation(map) {
   // Compact U stairs rise .529 m per grid cell plus the existing .22 m landing
   // join. Every candidate still passes the continuous walk/headroom trace.
+  if(map.rebuilt)return createTrcNavigation(map,{ladders:map.ladders,maxNeighbourRise:.72});
   if(map.id==='womb')return createTrcNavigation(map,{ladders:[],maxNeighbourRise:.8});
   if(map.id==='trc')return createTrcNavigation(map);
   if(map.layeredNavigation)return createHirakataNavigation(map,createGridNavigation);

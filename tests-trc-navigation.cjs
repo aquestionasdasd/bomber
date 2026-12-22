@@ -27,9 +27,25 @@ async function main(){
   const a=starts[0],b=starts[1];nav.clearSegment(a.x,a.z,b.x,b.z);calls=0;nav.clearSegment(a.x,a.z,b.x,b.z);assert.equal(calls,0);
   for(let i=0;i<8300;i++)nav.clearSegment(a.x+i/100000,a.z,a.x+i/100000,a.z);assert.ok(nav.probe.segments.size<=8192);map.walkHeights=walk;
  });
+ check('certified floor cells agree with the sampled trace on the real map',()=>{
+  const exact=create({...map,hasGroundCell:undefined});
+  let seed=29,count=0,passed=0;const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  const {nodes}=nav.probe;
+  for(let i=0;i<4096;i++){
+   const p=nodes[Math.floor(random()*nodes.length)],ax=p.x+random()-.5,az=p.z+random()-.5;
+   const length=i%2?2:32,args=[ax,az,ax+(random()-.5)*length,az+(random()-.5)*length,p.y,p.y];
+   const expected=exact.clearSegment(...args);passed+=Number(expected);count++;
+   assert.equal(nav.clearSegment(...args),expected,JSON.stringify(args));
+  }
+  assert.ok(passed>100&&count-passed>100);
+  for(const start of starts)for(const goal of goals){
+   const args=[start.x,start.z,goal.x,goal.z,start.y||0,goal.y||0];
+   assert.deepEqual(nav.path(...args),exact.path(...args),'all waypoints, heights and traversal tags');
+  }
+ });
  check('collision revision invalidates both blocked and opened segment results',()=>{
   const wall={minX:-.1,maxX:.1,minZ:-3,maxZ:3,height:4},colliders=[wall];
-  const fixture={colliders,collision:createCollisionIndex(colliders),bounds:{minX:-8,maxX:8,minZ:-8,maxZ:8},world:{userData:{}},walkHeights:()=>[0],ductAt:()=>false};
+  const fixture={colliders,collision:createCollisionIndex(colliders),bounds:{minX:-8,maxX:8,minZ:-8,maxZ:8},world:{userData:{}},hasGroundCell:()=>true,walkHeights:()=>[0],ductAt:()=>false};
   const simple=factory(createCollisionIndex,[])(fixture);assert.equal(simple.clearSegment(-3,0,3,0),false);
   wall.disabled=true;fixture.collision.invalidate();assert.equal(simple.clearSegment(-3,0,3,0),true);
   wall.disabled=false;fixture.collision.invalidate();assert.equal(simple.clearSegment(-3,0,3,0),false);

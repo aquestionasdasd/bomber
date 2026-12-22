@@ -30,7 +30,7 @@ export function busImpactPoint(p,old,bounds){
  if(!candidates.length)return null;
  candidates.sort((a,b)=>a.distance-b.distance);const{x,y,z}=candidates[0];return{x,y,z};
 }
-export function createBusDestruction(T,world,colliders,mapShapes,groups,collision,ramps=[]){
+export function createBusDestruction(T,world,colliders,mapShapes,groups,collision,ramps=[],{legacyMasks=true}={}){
  if(groups.length>256)throw Error('Bus demolition budget exceeded');
  const originalColliders=[...colliders],originalShapes=[...mapShapes],originalRamps=[...ramps],broken=new Set(),width=Math.ceil(groups.length/8)*2;
  const group=new T.Group();group.name='Bus impact debris';world.add(group);
@@ -57,10 +57,15 @@ export function createBusDestruction(T,world,colliders,mapShapes,groups,collisio
   const broad=g.structural?{...g,base:0,height:3.3}:g;
   if(!busHitsBox(p,broad)&&!busHitsBox(old,broad))continue;
   const touches=!g.structural||g.bounds.some(b=>busHitsBox(p,{...b,base:0,height:3.3})||busHitsBox(old,{...b,base:0,height:3.3}));
-  if(touches){const impact=busImpactPoint(p,old,g.bounds)||busImpactPoint(p,old,g.bounds.map(c=>({...c,polygon:null})));broken.add(g.index);visible(g,false);explode(g,time,impact);if(impact)latestImpacts.push({...impact,index:g.index});hit.push(g.index);}
+  if(touches){
+    // Rounded REBUILD fixtures only break on contact with their actual rim.
+    const contact=busImpactPoint(p,old,g.bounds);
+    if(!contact&&g.precise)continue;
+    const impact=contact||busImpactPoint(p,old,g.bounds.map(c=>({...c,polygon:null})));
+    broken.add(g.index);visible(g,false);explode(g,time,impact);if(impact)latestImpacts.push({...impact,index:g.index});hit.push(g.index);}
  }if(hit.length)rebuild();return hit;}
  function snapshot(){if(!broken.size)return '';const bytes=new Uint8Array(width/2);for(const i of broken)bytes[i>>3]|=1<<(i&7);return [...bytes].map(v=>v.toString(16).padStart(2,'0')).join('');}
- function valid(mask){if(mask==='')return true;if(typeof mask!=='string'||![width,22].includes(mask.length)||!new RegExp('^[0-9a-f]{'+mask.length+'}$').test(mask))return false;const count=mask.length===22&&width!==22?82:list.length;for(let i=count;i<mask.length*4;i++)if(parseInt(mask.slice((i>>3)*2,(i>>3)*2+2),16)&1<<(i&7))return false;return true;}
+ function valid(mask){if(mask==='')return true;if(typeof mask!=='string'||(mask.length!==width&&!(legacyMasks&&mask.length===22))||!new RegExp('^[0-9a-f]{'+mask.length+'}$').test(mask))return false;const count=mask.length===22&&width!==22?82:list.length;for(let i=count;i<mask.length*4;i++)if(parseInt(mask.slice((i>>3)*2,(i>>3)*2+2),16)&1<<(i&7))return false;return true;}
  function restore(mask,time,{effects=false,impacts=[],contacts=[]}={}){if(!valid(mask))return false;const next=new Set();for(let i=0;i<list.length;i++)if(mask&&parseInt(mask.slice((i>>3)*2,(i>>3)*2+2),16)&1<<(i&7))next.add(i);
   let changed=false;for(const g of list)if(broken.has(g.index)!==next.has(g.index)){visible(g,!next.has(g.index));if(effects&&next.has(g.index)){const contact=[...contacts].reverse().find(p=>g.bounds.some(c=>p.x>=c.minX-.03&&p.x<=c.maxX+.03&&p.z>=c.minZ-.03&&p.z<=c.maxZ+.03&&p.y>=(c.base||0)-.03&&p.y<=c.height+.03)),points=contact?[]:impacts.map(p=>busImpactPoint(p,p,g.bounds)).filter(Boolean);explode(g,time,contact||points[0]);}changed=true;}broken.clear();for(const i of next)broken.add(i);if(changed)rebuild();return true;}
  function update(time){let n=0;for(const p of particles){const t=time-p.at;if(t<0||t>2.6)continue;pos.set(p.x+p.vx*t,Math.max(.08,p.y+p.vy*t-7.5*t*t),p.z+p.vz*t);rotation.setFromEuler(new T.Euler(t*4+p.seed,t*3,t*2));const size=p.size*Math.min(1,(2.6-t)*2);scale.set(size,size*(.45+(p.seed%3)*.25),size*(.6+(p.seed%4)*.2));chunks.setMatrixAt(n++,matrix.compose(pos,rotation,scale));}chunks.count=n;chunks.visible=n>0;chunks.instanceMatrix.needsUpdate=true;
