@@ -56,12 +56,12 @@ function stats(values){
   return {n:v.length,p50:p(.50),p95:p(.95),p99:p(.99),max:v.at(-1)};
 }
 
-export function createFrameProbe(gl,now=()=>performance.now()){
+export function createFrameProbe(gl,now=()=>performance.now(),warmup=null){
   const rows=new Float32Array(2*HALF*STRIDE);
   const gpu=gpuTimer(gl,rows);
   let early=0,late=0,round=0,origin=0,current=null,slot=-1,lastRaf=NaN;
   let begin=0,raf=0,input=NaN,botMs=0,paths=0,pathMs=0,longest=0,links=0,linkMs=0;
-  let inFrame=false;
+  let inFrame=false,warmupPendingAtStart=null;
   const original=gl?.getProgramParameter;
   function programParameter(program,param){
     if(!inFrame||param!==gl.LINK_STATUS)return original.call(this,program,param);
@@ -101,6 +101,7 @@ export function createFrameProbe(gl,now=()=>performance.now()){
     }
     if(current!==match||round!==match.round){
       gpu?.invalidate();
+      warmupPendingAtStart=warmup?.pending??null;
       current=match;round=match.round;early=late=0;origin=begin;lastRaf=NaN;
     }
     // Pin the opening eight seconds independently of the rolling steady window.
@@ -156,7 +157,7 @@ export function createFrameProbe(gl,now=()=>performance.now()){
     return out;
   }
   function read({raw=false}={}){
-    return {round,gpuSupported:!!gpu,linkTracking:!!original,columns:raw?columns.slice():undefined,
+    return {round,warmupPendingAtStart,warmup:warmup?.state??null,gpuSupported:!!gpu,linkTracking:!!original,columns:raw?columns.slice():undefined,
       first8s:summary(0,early,raw),after8s:summary(HALF,late,raw)};
   }
   function dispose(){

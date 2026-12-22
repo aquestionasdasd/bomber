@@ -70,6 +70,9 @@ function buildSurfaces(THREE, id) {
       points.push(new THREE.Vector3(Math.cos(angle) * (size.x / 2 + .075), .008,
         Math.sin(angle) * (size.z / 2 + .075)));
     }
+    // r187's TSL renderer cannot project LineLoop. Repeat the first point to
+    // keep the same closed 48 segments for compilation and actual draws.
+    points.push(points[0]);
     const outlineGeometry = new THREE.BufferGeometry().setFromPoints(points); geometries.add(outlineGeometry);
     outlineGeometry.computeBoundingSphere();
     const outlineMaterial = new THREE.LineBasicMaterial({ color: '#8fcbbd', transparent: true,
@@ -105,7 +108,7 @@ export function createDroppedEquipment(THREE, { weapon = 'vandal', yaw = 0 } = {
   group.userData.weapon = id; group.userData.pickup = true;
   group.userData.equipmentBounds = { ...shared.bounds };
   for (const surface of shared.surfaces) {
-    const object = surface.line ? new THREE.LineLoop(surface.geometry, surface.material) : new THREE.Mesh(surface.geometry, surface.material);
+    const object = surface.line ? new THREE.Line(surface.geometry, surface.material) : new THREE.Mesh(surface.geometry, surface.material);
     object.name = surface.name; object.castShadow = object.receiveShadow = Boolean(surface.shadow);
     object.raycast = () => {}; group.add(object);
   }

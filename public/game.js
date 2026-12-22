@@ -1,3 +1,4 @@
+import { createShaderWarmup } from './shader-warmup.js';
 import { createFrameProbe } from './frame-probe.js';
 import { occlusionWalls, drawMatch } from './stage-visibility.js';
 import { accelerateStage } from './stage-raycast.js';
@@ -91,6 +92,8 @@ import { createCompetitiveUI } from './competitive-ui.js';
 import { createCombatHUD } from './combat-hud.js';
 import { CHARACTER_SKILLS, createCharacterSkills, skillProjectilePosition, selectMendTarget } from './character-skills.js';
 import { createCharacterSkillUI } from './character-skill-ui.js';
+import { createNopeBottleModel } from './nope-props.js';
+import { createNopeFaceModel } from './nope-avatar.js';
 import { createNopeSkillFX } from './nope-skill-fx.js';
 import { createNopeDecoys } from './nope-decoys.js';
 import { createNopeDecoyFX } from './nope-decoy-fx.js';
@@ -987,6 +990,10 @@ function removeDrop(drop){const index=droppedWeapons.indexOf(drop);if(index<0)re
 function clearDrops(){for(const drop of [...droppedWeapons])removeDrop(drop);}
 function addDrop(data){
   const visual=createDroppedEquipment(THREE,{weapon:data.weapon,yaw:data.yaw}),mesh=visual.group;
+  if(shaderWarmup&&match?.phase==='buy'&&!warmedDrops.has(data.weapon)){
+    warmedDrops.add(data.weapon);
+    shaderWarmup.request('drop');
+  }
   mesh.position.set(data.x,data.y||0,data.z);scene.add(mesh);const drop={...data,mesh,visual};droppedWeapons.push(drop);return drop;
 }
 function dropItem(weapon,entity,options={}){
@@ -1327,6 +1334,26 @@ function clearBots(retain=false) {
 const effectProgramAnchors=new THREE.Group();
 effectProgramAnchors.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,1)]),new THREE.LineBasicMaterial({color:'#ffeab0',transparent:true,opacity:.8})),
   new THREE.Mesh(new THREE.BoxGeometry(.045,.045,.045),new THREE.MeshBasicMaterial({color:'#ffac6b',transparent:true})));
+// The viewmodel already owns every first-person weapon. Keep a single
+// representative of the ground model's surfaces, halo and outline as well.
+const shaderWarmup=renderer.isWebGPURenderer?createShaderWarmup({
+  renderer,scene,camera,anchors:effectProgramAnchors,
+  onError:error=>console.warn('Pipeline warmup',error)
+}):null;
+if(shaderWarmup){
+  // These models are normally constructed only when a shot, pickup or throw
+  // actually happens. The anchors keep their shared programs alive between uses.
+  effectProgramAnchors.add(createDroppedEquipment(THREE,{weapon:'vandal'}).group,
+    createNopeBottleModel(THREE).group,createNopeFaceModel(THREE).group);
+  window.addEventListener('pagehide',event=>{if(!event.persisted)shaderWarmup.dispose();});
+}
+const warmedDrops=new Set();
+function trackArenaMaterials(arena){
+  if(!shaderWarmup||!arena.lightingStudy?.promise)return;
+  arena.lightingStudy.promise.then(ready=>{
+    if(ready&&arena===map)shaderWarmup.request('lighting');
+  });
+}
 function releaseRetiredBots(retired,everything=false){
   // Bind programs for the incoming models while the outgoing materials still
   // hold them, so a shared program is reused instead of deleted and relinked.
@@ -1334,7 +1361,7 @@ function releaseRetiredBots(retired,everything=false){
   // moving their first-use compilation from mid-fight to the buy phase.
   try{
     if(renderer.isWebGPURenderer){
-      if(everything)renderer.compileAsync(scene,camera).catch(e=>console.warn('Pipeline warmup',e));
+      if(everything)shaderWarmup.request('round');
     }else{
       renderer.compile(effectProgramAnchors,camera,scene);
       if(everything)renderer.compile(scene,camera);
@@ -1453,10 +1480,11 @@ function currentArenaKey(){return map.variantId||map.id||'hashimoto';}
 function selectArena(id){
   id=normalizeMapId(id);if(currentArenaKey()===id){updateMapLabels();return;}
   rangeControl.hide();resetDetonation();map.traffic?.reset();map.destruction?.reset();map.traversal?.reset();player.trcLadder=null;map.world?.removeFromParent();
-  if(!arenaCache.has(id))arenaCache.set(id,buildArena(id));
+  if(!arenaCache.has(id)){arenaCache.set(id,buildArena(id));trackArenaMaterials(arenaCache.get(id));}
   map=arenaCache.get(id);if(!map.bomberCollapse){map.bomberCollapse=createBuildingCollapse(THREE,map);scene.add(map.bomberCollapse.group);}environment.add(map.world);navigation=arenaNavigation(map,map.combatBounds||map.bounds);updateBots.tactics=null;nopeDecoyTownCandidates=null;
   environment.traverse(object=>{for(const material of Array.isArray(object.material)?object.material:[object.material])if(material?.map)material.map.anisotropy=textureFiltering;});
   configureStageLighting();map.world.updateMatrixWorld(true);updateMapLabels();
+  shaderWarmup?.request('arena');
 }
 function configureStageLighting(){
   hemisphere.intensity=map.renderLighting?.hemisphere??1.65;
@@ -2180,6 +2208,9 @@ function cloudTexture(){
   let seed=173;for(let i=0;i<80;i++){seed=(seed*16807)%2147483647;const x=seed%256;seed=(seed*16807)%2147483647;const y=seed%128,radius=12+seed%28;for(const shift of [-256,0,256]){if(x+shift+radius<0||x+shift-radius>256)continue;const g=ctx.createRadialGradient(x+shift,y,0,x+shift,y,radius);g.addColorStop(0,i%2?'#e3eef474':'#536d7a66');g.addColorStop(1,i%2?'#e3eef400':'#536d7a00');ctx.fillStyle=g;ctx.fillRect(x+shift-radius,y-radius,radius*2,radius*2);}}
   smokeTexture=new THREE.CanvasTexture(surface);smokeTexture.colorSpace=THREE.SRGBColorSpace;smokeTexture.wrapS=THREE.RepeatWrapping;return smokeTexture;
 }
+function smokeMaterial(transparent){
+  return new THREE.MeshStandardMaterial({map:cloudTexture(),roughness:1,metalness:0,transparent,opacity:transparent?.98:1,side:THREE.DoubleSide});
+}
 function syncSmokes(values=[]){
   const valid=[],seen=new Set();
   for(const value of Array.isArray(values)?values:[]){
@@ -2192,7 +2223,7 @@ function syncSmokes(values=[]){
   for(const value of valid){
     let s=smokes.find(s=>s.id===value.id);
     const geometry=value.kind==='veil'?(veilGeometry||=new THREE.SphereGeometry(3.6,64,40)):(smokeGeometry||=new THREE.SphereGeometry(3.6,36,24));
-    if(!s){const mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({map:cloudTexture(),roughness:1,metalness:0,transparent:true,opacity:.98,side:THREE.DoubleSide}));s={...value,mesh};scene.add(mesh);smokes.push(s);}
+    if(!s){const mesh=new THREE.Mesh(geometry,smokeMaterial(value.kind!=='veil'));s={...value,mesh};scene.add(mesh);smokes.push(s);}
     s.mesh.geometry=geometry;
     Object.assign(s,value);s.mesh.position.set(s.x,s.y,s.z);s.mesh.scale.setScalar(s.radius/3.6);s.mesh.material.color.set(s.kind==='veil'?'#77718f':'#c9dce7');
     const transparent=s.kind!=='veil';if(s.mesh.material.transparent!==transparent){s.mesh.material.transparent=transparent;s.mesh.material.needsUpdate=true;}s.mesh.material.opacity=transparent?.98:1;
@@ -2206,6 +2237,11 @@ function updateSmokeAppearance(time){
 function activePollenFields(){return match?.phase==='live'?ordinarySkills.events(elapsed).filter(event=>event.type==='mend-pollen'&&elapsed>=event.triggerAt):[];}
 function activeOrdinarySmokeFields(){return match?.phase==='live'?ordinarySkills.events(elapsed).filter(event=>['mend-pollen','veil-dust','frost-mist','duelist-comet'].includes(event.type)&&elapsed>=event.triggerAt):[];}
 function smokeBlocks(a,b){const start=new THREE.Vector3(a.x,(a.y||0)+1.45,a.z),end=new THREE.Vector3(b.x,(b.y||0)+1.45,b.z),delta=end.clone().sub(start),length=delta.lengthSq();return [...smokes,...activeOrdinarySmokeFields()].some(s=>{const center=new THREE.Vector3(s.x,s.y,s.z),t=length?clamp(center.clone().sub(start).dot(delta)/length,0,1):0;return start.clone().addScaledVector(delta,t).distanceToSquared(center)<s.radius*s.radius;});}
+if(shaderWarmup){
+  // Transparent smoke and the opaque veil select different double-sided passes.
+  const sphere=new THREE.SphereGeometry(1,8,4);
+  effectProgramAnchors.add(new THREE.Mesh(sphere,smokeMaterial(true)),new THREE.Mesh(sphere,smokeMaterial(false)));
+}
 function getZoneFloor(x,z,ceiling){
   let floor=map.floorBaseAt?.(x,z)??0;const ramp=rampFloor(x,z);if(ramp!==null&&ramp<=ceiling)floor=Math.max(floor,ramp);
   for(const collider of map.collision.query(x,z,0)){const top=movementTop(collider,x,z);if(!collider.disabled&&top<=ceiling&&top>floor&&map.collision.overlaps(collider,x,z,0))floor=top;}
@@ -5303,7 +5339,8 @@ updateCharacterDescription();
 function updateSensitivityLabel(){if($('sensitivity-value'))$('sensitivity-value').textContent=sensitivity.toFixed(2);}
 if($('map-select'))$('map-select').addEventListener('change',e=>{if(mode!=='menu'||onlinePlaying)return;selectArena(e.target.value);updateFormatSummary();saveSettings();});
 const launchParams=renderExperiments;
-configureStageLighting();updateMapLabels();
+configureStageLighting();updateMapLabels();trackArenaMaterials(map);
+shaderWarmup?.request('initial');
 if(launchParams.get('practice')==='1'&&$('match-format')){$('match-format').value='explore';updateFormatSummary();}
 if($('sensitivity')){$('sensitivity').value=sensitivity;$('sensitivity').addEventListener('input',e=>{const value=Number(e.target.value);if(Number.isFinite(value))sensitivity=clamp(value,.05,1.5);updateSensitivityLabel();saveSettings();});updateSensitivityLabel();}
 if($('volume')){$('volume').value=volume;$('volume').addEventListener('input',e=>{volume=Number(e.target.value);syncVictoryMusic();saveSettings();});}
@@ -5387,7 +5424,7 @@ window.hashimotoGame={snapshot:()=>({mode,exploring,round:match?.round||1,phase:
 // Instrument only opted-in sessions. The normal frame, input and BOT paths
 // keep their original functions, including the normal raw event fast path.
 if(renderExperiments.get('frameProbe')==='1'){
-  const probe=createFrameProbe(renderer.backend?renderer.backend.gl:renderer.getContext?.());
+  const probe=createFrameProbe(renderer.backend?renderer.backend.gl:renderer.getContext?.(),undefined,shaderWarmup);
   const runFrame=frame,draw=drawMainView,stepBots=updateBots,observe=observeMouseLook,navFor=arenaNavigation;
   probe.watchNavigation(navigation);
   arenaNavigation=(arena,bounds)=>probe.watchNavigation(navFor(arena,bounds));
