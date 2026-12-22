@@ -1,5 +1,25 @@
 // The match and exporters can run without a GPU. Only the browser entry installs a renderer.
-export const graphics={T:null,renderer:null,economy:false,backend:'WebGL2 / classic'};
+export const graphics={T:null,renderer:null,economy:false,lowLatency:false,backend:'WebGL2 / classic'};
+
+// A forced WebGL backend still uses the same node materials and TSL shaders.
+// A requested backend takes precedence over the desktop browser presets.
+export function renderProfile(userAgent,params){
+  const quality=params.get('quality'),requested=params.get('renderer');
+  const edge=/Edg\//.test(userAgent);
+  const chrome=/Chrome\//.test(userAgent)&&!/Android|Mobile|Edg\/|OPR\//.test(userAgent);
+  const hint=params.get('lowLatencyCanvas');
+  const quick=quality==='fast'||(quality!=='high'&&(edge||chrome&&!requested));
+  const backend=requested||(quick||hint==='1'?'webgl2':'auto');
+  const lowLatency=backend==='webgl2'&&(hint==='1'||hint!=='0'&&quick&&chrome);
+  return {backend,economy:quick,lowLatency};
+}
+
+export function aimContext(canvas,antialias){
+  try{
+    return canvas.getContext('webgl2',{alpha:false,antialias,depth:true,stencil:false,
+      powerPreference:'high-performance',preserveDrawingBuffer:false,desynchronized:true})||undefined;
+  }catch{return undefined;}
+}
 
 export function nodeCopy(source){
   const T=graphics.T;

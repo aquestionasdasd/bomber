@@ -1,5 +1,4 @@
-// Only immutable, opaque rectangular slabs can reject a model. Doors, railings,
-// effects and destructible station modules never qualify.
+// Merge only fixed opaque slabs. Destructible cover tracks the live mesh separately.
 function join(solids,lo,hi){
   const axes=['minX','maxX','base','height','minZ','maxZ'].filter(k=>k!==lo&&k!==hi);
   const buckets=new Map(),out=[];
@@ -27,15 +26,30 @@ export function occlusionWalls(map){
   for(const [a,b]of [['minX','maxX'],['minZ','maxZ'],['base','height']])boxes=join(boxes,a,b);
   // REBUILD cover is convex. If all four corners lie inside its footprint,
   // the complete inner rectangle is opaque up to the start of the bevel.
+  const targets=new Map();
+  if(map.rebuilt&&removable)for(const g of map.destruction.groups){
+    if(g.nodes.length===1)for(const c of g.colliders)targets.set(c,g.nodes[0]);
+  }
   if(map.rebuilt)for(const c of map.colliders){
-    if(c.kind!=='cover'||!c.polygon||c.holes||c.disabled||removable?.has(c))continue;
+    if(c.kind!=='cover'||!c.polygon||c.holes||c.disabled)continue;
+    const target=targets.get(c);
+    if(removable?.has(c)&&!target)continue;
     for(const fraction of [.8,.6,.4]){
       const dx=(c.maxX-c.minX)*(1-fraction)/2,dz=(c.maxZ-c.minZ)*(1-fraction)/2;
       const minX=c.minX+dx,maxX=c.maxX-dx,minZ=c.minZ+dz,maxZ=c.maxZ-dz;
       if(![minX,maxX].every(x=>[minZ,maxZ].every(z=>map.collision.overlaps(c,x,z,0))))continue;
-      boxes.push({minX,maxX,minZ,maxZ,base:c.base+.015,height:c.height-.09});
+      boxes.push({minX,maxX,minZ,maxZ,base:c.base+.015,height:c.height-.09,target});
       break;
     }
+  }
+  // The high end of each REBUILD stair is a double-sided opaque panel.
+  // Keep the upper .22 m reveal clear and never assume the underside is solid.
+  if(map.rebuilt)for(const r of map.ramps){
+    const panel={minX:r.minX,maxX:r.maxX,minZ:r.minZ,maxZ:r.maxZ,
+      base:r.base,height:r.base+r.height-.22};
+    const axis=r.axis==='x'?'X':'Z';
+    panel['min'+axis]=panel['max'+axis]=r[(r.direction>0?'max':'min')+axis];
+    boxes.push(panel);
   }
   return boxes.filter(b=>Math.max(b.maxX-b.minX,b.maxZ-b.minZ)>2);
 }
@@ -47,22 +61,43 @@ function fits(eye,delta,r,near,far,lo,hi){
   return eye+a*(a<0?far:near)>lo+.02 && eye+b*(b<0?near:far)<hi-.02;
 }
 function slice(eye,d,r,lo,hi,e1,d1,r1,l1,h1,e2,d2,r2,l2,h2){
-  const distance=d>0?lo-eye+.012:eye-hi+.012;
+  const distance=(d>0?lo-eye:eye-hi)+(lo===hi?0:.012);
   const span=Math.abs(d);
   if(distance<.02||distance+r>=span)return false;
   const near=distance/(span+r),far=distance/(span-r);
   return fits(e1,d1,r1,near,far,l1,h1)&&fits(e2,d2,r2,near,far,l2,h2);
 }
-export function hiddenByWall(walls,eye,p){
-  const dx=p.x-eye.x,dy=p.y+1-eye.y,dz=p.z-eye.z;
+export function hiddenByWall(walls,eye,p,minY=-Infinity){
+  // Clip only padding below the lowest playable floor. Upper floors and
+  // the TRC basement still need clearance for views from underneath.
+  const bottom=Math.max(p.y-.65,minY),h=(p.y+2.65-bottom)*.5,r=2.3;
+  const dx=p.x-eye.x,dy=bottom+h-eye.y,dz=p.z-eye.z;
   if(dx*dx+dy*dy+dz*dz<49)return false;
-  const r=2.3,h=1.65;
   for(const b of walls){
+    if(b.target&&!b.target.visible)continue;
     if(slice(eye.x,dx,r,b.minX,b.maxX,eye.y,dy,h,b.base,b.height,eye.z,dz,r,b.minZ,b.maxZ)||
        slice(eye.z,dz,r,b.minZ,b.maxZ,eye.y,dy,h,b.base,b.height,eye.x,dx,r,b.minX,b.maxX)||
        slice(eye.y,dy,h,b.base,b.height,eye.x,dx,r,b.minX,b.maxX,eye.z,dz,r,b.minZ,b.maxZ))return true;
   }
   return false;
+}
+
+// The REBUILD view uses baked shadows. Avoid walking inactive character
+// rigs, holstered weapons and dormant FX for every mouse-driven frame.
+// Only the main colour pass borrows this state. Hit tests, secondary views
+// and explicit updateMatrixWorld() calls retain Three's normal traversal.
+function updateVisible(node){
+  node.updateWorldMatrix(false,false,true);
+}
+function drawColour(renderer,scene,camera,map){
+  if(!map.rebuilt||!renderer.backend||!scene.matrixWorldAutoUpdate||camera.parent!==scene||!camera.visible){
+    renderer.render(scene,camera);
+    return;
+  }
+  scene.traverseVisible(updateVisible);
+  scene.matrixWorldAutoUpdate=false;
+  try{renderer.render(scene,camera);}
+  finally{scene.matrixWorldAutoUpdate=true;}
 }
 
 export function drawMatch(renderer,scene,camera,map,bots){
@@ -73,11 +108,11 @@ export function drawMatch(renderer,scene,camera,map,bots){
   try{
     for(const bot of bots){
       const g=bot.group;
-      if(bot.alive&&g?.visible&&!bot.kit?.knivesActive&&hiddenByWall(map.renderWalls,camera.position,g.position)){
+      if(bot.alive&&g?.visible&&!bot.kit?.knivesActive&&hiddenByWall(map.renderWalls,camera.position,g.position,map.rebuilt?map.minY:undefined)){
         g.visible=false;hidden.push(g);
       }
     }
-    renderer.render(scene,camera);
+    drawColour(renderer,scene,camera,map);
   }finally{
     // HUD, the secondary camera and all simulation queries keep the whole roster.
     for(const g of hidden)g.visible=true;

@@ -12,6 +12,19 @@ async function main({mutate=s=>s}={}){
   for(const [x,y]of [[1,2],[400,-200],[-400,200],[44,381],[-44,-381]]){const yaw=h.run('player.yaw'),pitch=h.run('player.pitch');packet('pointerrawupdate',x,y);near(h.run('player.yaw'),yaw-x*.0007);near(h.run('player.pitch'),pitch-y*.0007);near(h.run('camera.rotation.y'),h.run('player.yaw'));packet('mousemove',x,y);near(h.run('player.yaw'),yaw-x*.0007);near(h.run('player.pitch'),pitch-y*.0007);}
   assert.equal(h.run('mouseEventSource'),'pointerrawupdate');
  });
+ test('captured packets never read viewport layout, even at high polling rates',()=>{
+  reset();
+  let reads=0;
+  const keys=['innerWidth','innerHeight'],restore=keys.map(k=>Object.getOwnPropertyDescriptor(h.sandbox,k));
+  try{
+   for(const key of keys)Object.defineProperty(h.sandbox,key,{configurable:true,get(){reads++;return 800;}});
+   packet('pointerrawupdate',0,0);
+   for(let i=0;i<128;i++)packet('pointerrawupdate',1,-1);
+   assert.equal(reads,0);near(h.run('camera.rotation.y'),-128*.0007);near(h.run('camera.rotation.x'),128*.0007);
+  }finally{
+   keys.forEach((key,i)=>{if(restore[i])Object.defineProperty(h.sandbox,key,restore[i]);else delete h.sandbox[key];});
+  }
+ });
  test('coalesced raw delta is applied once, preserving a large horizontal flick',()=>{
   reset();packet('pointerrawupdate',0,0);packet('pointerrawupdate',1200,1,{getCoalescedEvents(){throw Error('aggregate must not be added twice');}});packet('mousemove',1200,1);near(h.run('player.yaw'),-.84);near(h.run('player.pitch'),-.0007);
   const yaw=h.run('player.yaw');packet('pointerrawupdate',NaN,1);packet('pointerrawupdate',1,Infinity);near(h.run('player.yaw'),yaw);

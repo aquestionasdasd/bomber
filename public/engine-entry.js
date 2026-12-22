@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.js';
-import { graphics } from './graphics.js';
+import { aimContext, graphics, renderProfile } from './graphics.js';
 
 import { fetchArchitecture } from './architecture.js';
 const buildings = Promise.all(['womb','trc','hashimoto','hirakata'].map(fetchArchitecture));
@@ -7,16 +7,17 @@ import atlases from './studio/atlases.js';
 graphics.atlases=atlases;
 
 const params=new URLSearchParams(location.search);
-const quality=params.get('quality');
-const edge=/Edg\//.test(navigator.userAgent);
-graphics.economy=quality==='fast'||(edge&&quality!=='high');
-const choice=params.get('renderer')||(graphics.economy?'webgl2':'auto');
+const profile=renderProfile(navigator.userAgent,params);
+graphics.economy=profile.economy;
 const canvas=document.getElementById('game');
-if(choice!=='classic' && params.get('lowLatencyCanvas')!=='1'){
+if(profile.backend!=='classic'){
   try {
-    const renderer=new T.WebGPURenderer({canvas,antialias:!graphics.economy,alpha:false,
-      powerPreference:'high-performance',forceWebGL:choice==='webgl2'});
+    const antialias=!profile.economy;
+    const context=profile.lowLatency?aimContext(canvas,antialias):undefined;
+    const renderer=new T.WebGPURenderer({canvas,context,antialias,alpha:false,
+      powerPreference:'high-performance',forceWebGL:profile.backend==='webgl2'});
     await renderer.init();
+    graphics.lowLatency=!!context?.getContextAttributes?.()?.desynchronized;
     graphics.renderer=renderer;
     graphics.T=T;
     graphics.backend=renderer.backend.isWebGPUBackend?'WebGPU':'WebGL2 / TSL';

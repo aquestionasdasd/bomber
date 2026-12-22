@@ -4,10 +4,10 @@ import { gunzipSync } from 'node:zlib';
 import * as T from './public/vendor/three.module.js';
 import { createMap,normalizeMapId } from './public/map.js';
 import { supplyArchitecture } from './public/architecture.js';
-import { createResolutionBudget } from './public/graphics.js';
+import { aimContext,createResolutionBudget,renderProfile } from './public/graphics.js';
 import { createNavigation } from './public/navigation.js';
 import { isInsideSite } from './public/site-areas.js';
-import { hiddenByWall,occlusionWalls } from './public/stage-visibility.js';
+import { drawMatch,hiddenByWall,occlusionWalls } from './public/stage-visibility.js';
 import { createBuildingCollapse } from './public/building-collapse.js';
 import { rampHeight } from './public/collision.js';
 
@@ -19,8 +19,18 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
   supplyArchitecture(id,bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
   const m=createMap(T,new T.Scene(),id+'-v3');
   assert.equal(m.variantId,id+'-v3');
-  assert.ok(m.stats.renderBatches>0);
-  for(const o of m.world.children.filter(o=>o.name.includes(' / architecture '))){
+  const sourceCount=bytes.readUInt32LE(0);
+  let sourceIndices=0,sourceVertices=0,offset=4;
+  for(let i=0;i<sourceCount;i++){
+    const vertices=bytes.readUInt32LE(offset)&0x7fffff,indices=bytes.readUInt32LE(offset+4);
+    sourceIndices+=indices;sourceVertices+=vertices;offset+=8+vertices*12+indices*4;
+  }
+  const parts=m.world.children.filter(o=>o.name.includes(' / architecture '));
+  assert.ok(parts.length>0&&parts.length<sourceCount);
+  assert.equal(m.stats.renderBatches,parts.length);
+  assert.equal(parts.reduce((n,o)=>n+o.geometry.index.count,0),sourceIndices);
+  assert.equal(parts.reduce((n,o)=>n+o.geometry.attributes.position.count,0),sourceVertices);
+  for(const o of parts){
     assert.ok(Number.isFinite(o.geometry.boundingSphere.radius));
     const index=o.geometry.index;
     assert.equal(index.count%3,0);
@@ -99,7 +109,7 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
   for(const a of points){
     const eye={x:a.x,y:a.y+1.55,z:a.z};
     for(const b of points){
-      if(!hiddenByWall(occluders,eye,b))continue;
+      if(!hiddenByWall(occluders,eye,b,m.minY))continue;
       hidden++;
       for(const dx of [-.34,.34])for(const dz of [-.34,.34])for(const dy of [.18,1.69]){
         assert.ok(!m.collision.rayClear(eye.x,eye.y,eye.z,b.x+dx,b.y+dy,b.z+dz),id+' occluded a visible actor');
@@ -109,6 +119,12 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
   assert.ok(hidden>0);
   const nav=createNavigation(m);
   if(id==='hirakata'){
+    // The opaque high end of the centre stair blocks the opposite spawn.
+    const stair=occluders.filter(b=>b.minZ===-21.5&&b.maxZ===b.minZ);
+    const eye={x:0,y:1.62,z:65};
+    assert.ok(hiddenByWall(stair,eye,{x:0,y:0,z:-53},m.minY));
+    assert.ok(!hiddenByWall(stair,eye,{x:5,y:0,z:-53},m.minY));
+    assert.ok(!hiddenByWall(stair,eye,{x:0,y:5,z:-53},m.minY));
     const d=m.destruction,groups=d.groups;
     const fixed=[...m.colliders],radar=[...m.mapShapes];
     const impact={x:-7,z:23,yaw:0};
@@ -118,12 +134,14 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
     assert.equal(shot(),false);
     assert.equal(through(),false);
     assert.equal(nav.isWalkable(-7,30),false);
+    const behindIsland=()=>hiddenByWall(occluders,{x:-7,y:1.62,z:24},{x:-7,y:0,z:36},m.minY);
+    assert.ok(behindIsland());
     const [hit]=d.breakAt(impact,impact,1);
     const island=groups[hit];
     assert.equal(d.breakAt(impact,impact,1.1).length,0);
     assert.ok(shot()&&through()&&nav.isWalkable(-7,30));
     assert.equal(nav.path(-7,24,-7,36).length,1);
-    assert.ok(!hiddenByWall(occluders,{x:-7,y:1.62,z:24},{x:-7,y:0,z:36}));
+    assert.ok(!behindIsland());
     assert.deepEqual(groups.filter(g=>!g.nodes[0].visible).map(g=>g.index),[hit]);
     assert.ok(m.walkHeights(-7,30).includes(5),'bridge above island survives');
     const snapshot=d.snapshot();
@@ -131,7 +149,7 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
     assert.equal(d.restore('ff'+'00'.repeat(10),2),false);
     assert.equal(d.snapshot(),snapshot);
     d.reset();
-    assert.ok(!shot()&&!through()&&!nav.isWalkable(-7,30));
+    assert.ok(behindIsland()&&!shot()&&!through()&&!nav.isWalkable(-7,30));
     assert.ok(d.restore(snapshot,2)&&shot()&&through());
     assert.ok(!island.nodes[0].visible&&island.nodes[0].userData.busDebrisHidden);
     // Validate every Blender export, including attached trim and lettering.
@@ -208,6 +226,48 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
   assert.ok(!m.collapseFloor.visible);
   assert.ok(m.colliders.length);
   console.log('PASS',m.variantId,points.length,'spawn, waypoint and plant checks;',m.ramps.length,'stairs');
+}
+{
+  const chrome='Chrome/159.0.0.0 Safari/537.36';
+  const profile=(query,ua=chrome)=>renderProfile(ua,new URLSearchParams(query));
+  assert.deepEqual(profile(''),{backend:'webgl2',economy:true,lowLatency:true});
+  assert.deepEqual(profile('quality=high'),{backend:'auto',economy:false,lowLatency:false});
+  assert.equal(profile('renderer=classic').backend,'classic');
+  assert.equal(profile('renderer=webgpu').backend,'webgpu');
+  assert.equal(profile('lowLatencyCanvas=0').lowLatency,false);
+  assert.deepEqual(profile('',chrome+' Edg/159'),{backend:'webgl2',economy:true,lowLatency:false});
+  assert.equal(profile('','Android '+chrome).backend,'auto');
+  assert.equal(aimContext({getContext:()=>null},false),undefined);
+  assert.equal(aimContext({getContext(){throw Error('unsupported');}},false),undefined);
+  const attrs=aimContext({getContext:(name,attrs)=>name==='webgl2'&&attrs},false);
+  assert.ok(attrs.desynchronized&&!attrs.antialias&&!attrs.preserveDrawingBuffer);
+  console.log('PASS desktop rendering profiles');
+}
+{
+  const scene=new T.Scene(),camera=new T.PerspectiveCamera(),group=new T.Group(),head=new T.Object3D();
+  scene.add(camera,group);group.add(head);
+  head.position.y=1.6;group.position.z=-20;camera.position.y=1.5;
+  const bot={group,alive:true};
+  const map={world:scene,rebuilt:true,renderHidden:[],renderWalls:[
+    {minX:-4,maxX:4,minZ:-11,maxZ:-10,base:0,height:4}
+  ]};
+  const renderer={backend:{},render(){
+    assert.equal(scene.matrixWorldAutoUpdate,false);
+    assert.equal(group.visible,false);
+    assert.equal(head.matrixWorld.elements[14],0);
+    assert.equal(camera.matrixWorldInverse.elements[13],-1.5);
+    throw Error('test interrupted pass');
+  }};
+  assert.throws(()=>drawMatch(renderer,scene,camera,map,[bot]),/test interrupted pass/);
+  assert.ok(scene.matrixWorldAutoUpdate&&group.visible&&!map.renderHidden.length);
+  group.position.x=15;
+  renderer.render=()=>{
+    assert.ok(group.visible);
+    assert.deepEqual(head.matrixWorld.elements.slice(12,15),[15,1.6,-20]);
+  };
+  drawMatch(renderer,scene,camera,map,[bot]);
+  assert.ok(scene.matrixWorldAutoUpdate);
+  console.log('PASS visible transforms, reveal and interrupted render cleanup');
 }
 const ratios=[],budget=createResolutionBudget(dpr=>ratios.push(dpr));
 budget.resize(3840,2160,2);
