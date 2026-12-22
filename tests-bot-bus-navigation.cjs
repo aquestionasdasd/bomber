@@ -40,7 +40,7 @@ const suite=String.raw`
 }main().catch(e=>{console.error(e);process.exitCode=1;});`;
 let prefix=fixture.slice(0,boundary);
 if(process.env.BUS_NAV_FAULT){
- const faults={update:["if(!isGuest())navigation.updateTraffic?.(elapsed);",''],escape:["const trafficEscape=actorGrounded(bot)?navigation.trafficEscape?.(bot.x,bot.z):null;",'const trafficEscape=null;'],teleport:["bot.moving=advance(bot,trafficEscape,'bus-escape');","bot.x=trafficEscape.x;bot.z=trafficEscape.z;bot.moving=true;"]};
+ const faults={update:["if(!isGuest())navigation.updateTraffic?.(elapsed);",''],escape:["const trafficEscape=onFoot?navigation.trafficEscape?.(bot.x,bot.z,bot.y||0):null;",'const trafficEscape=null;'],teleport:["bot.moving=advance(bot,trafficEscape,'bus-escape');","bot.x=trafficEscape.x;bot.z=trafficEscape.z;bot.moving=true;"]};
  const fault=faults[process.env.BUS_NAV_FAULT];if(!fault)throw Error('Unknown fault');
  const product=fs.readFileSync(path.join(__dirname,'public/game.js'),'utf8');if(!product.includes(fault[0]))throw Error('Mutation anchor missing');
  prefix=prefix.replace("fs.readFileSync(path.join(__dirname, 'public/game.js'), 'utf8')","fs.readFileSync(path.join(__dirname, 'public/game.js'), 'utf8').replace("+JSON.stringify(fault[0])+','+JSON.stringify(fault[1])+")");

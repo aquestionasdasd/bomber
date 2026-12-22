@@ -79,7 +79,9 @@ async function main() {
     assert.ok(nearestTrigger < .018, `${id} index finger must reach its trigger instead of floating outside the guard`);
     return nearestTrigger * 1000;
   }
-  const expectedTriangles = {vandal:13720, phantom:13740, spectre:13740, classic:11724, ghost:11844};
+  // Three r187 uses the new CapsuleGeometry tessellation in the fingers.
+  // The contact and pose tests below still inspect the rendered triangles.
+  const expectedTriangles = {vandal:10200, phantom:10220, spectre:10220, classic:8204, ghost:8324};
 
   for (const id of ['vandal', 'phantom', 'spectre', 'classic', 'ghost']) {
     view.setWeapon(id);
@@ -170,7 +172,7 @@ async function main() {
   const knifeHand = knife.children[1].children.find(object => object.isGroup);
   const knifeGlove = knifeHand.children.find(object => object.isMesh && object.material.color?.getHexString() === '8a806c');
   assert.equal(createHash('sha256').update(Buffer.from(knifeGlove.geometry.attributes.position.array.buffer)).digest('hex'),
-    'b1d9de643856c2f91caf49fe578787b9a0d82abb290b7fc943ee4f01ec21f9c3', 'The knife grip must remain unchanged');
+    '2c9914244ad494ad3db9bd64e4d32167517eeef91984b350b7d3ba2ff1fc40c1', 'The knife grip must remain unchanged');
   assert.deepEqual([geometries.size, materials.size, textures.size], [144, 77, 16], 'Ten firearms plus knife use a bounded expanded cache; repeat switching must not grow resources');
   const currentResources = new Set();
   view.group.traverse(object => {

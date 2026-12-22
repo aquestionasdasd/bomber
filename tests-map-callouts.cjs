@@ -77,7 +77,7 @@ async function main() {
   const map={bounds,mapShapes:[roof,angled],sites:[],callouts:metadata.callouts,landmarks:metadata.landmarks};
   const actor={x:0,y:0,z:0,yaw:0,alive:false,team:'red'},watched={x:5,y:3.2,z:6,alive:true,team:'red',group:{rotation:{y:.5}}};
   const markerTeams=[];
-  const sandbox={map,activeArenaBounds:()=>map.bounds,exploring:false,player:actor,spectatedBot:watched,target,elapsed:4,bots:[{alive:true,team:'blue',x:10,z:10,spottedUntil:0},{alive:true,team:'red',x:12,z:12},{alive:true,team:'blue',x:14,z:14,spottedUntil:5}],teamAbilities:{markers:team=>{markerTeams.push(team);return[];}},ordinarySkills:{markers:team=>{markerTeams.push(team);return[];}},IAGNU_SKILLS:{tagRevealDuration:1.25},match:null,scanTime:0,clamp:(value,min,max)=>Math.min(max,Math.max(min,value)),resolveMapCallout,drawMapShapes,getMapCalloutLabels};
+  const sandbox={map,veilPlacementCurrent:()=>false,activeArenaBounds:()=>map.bounds,exploring:false,player:actor,spectatedBot:watched,target,elapsed:4,bots:[{alive:true,team:'blue',x:10,z:10,spottedUntil:0},{alive:true,team:'red',x:12,z:12},{alive:true,team:'blue',x:14,z:14,spottedUntil:5}],teamAbilities:{markers:team=>{markerTeams.push(team);return[];}},ordinarySkills:{markers:team=>{markerTeams.push(team);return[];}},IAGNU_SKILLS:{tagRevealDuration:1.25},match:null,scanTime:0,clamp:(value,min,max)=>Math.min(max,Math.max(min,value)),resolveMapCallout,drawMapShapes,getMapCalloutLabels};
   vm.createContext(sandbox);vm.runInContext(`${source.slice(begin,end)}\ndrawMinimap(target,true);`,sandbox);
   const scale=640/164,px=x=>40+(x+82)*scale;
   const arcs=renderContext.calls.filter(call=>call.op==='arc');
@@ -90,7 +90,7 @@ async function main() {
   assert.ok(renderContext.calls.some(call=>call.op==='fillText'&&call.args[0].includes('破線：頭上の屋根')));
   assert.ok(renderContext.calls.some(call=>call.op==='fillText'&&call.args[0]==='A 前室'));
   assert.ok(!renderContext.calls.some(call=>call.op==='fillText'&&call.args[0]==='warp only'));
-  assert.match(source,/const zone=resolveMapCallout\(map,!player\.alive&&spectatedBot\?spectatedBot:player\)/);
+  assert.match(source,/const hudViewer=!player\.alive&&spectatedBot\?spectatedBot:player,zone=resolveMapCallout\(map,hudViewer\)/);
   pass('actual game minimap preserves enemy/ping visibility, spectator pose and roof legend');
 
   const {HIRAKATA_INDOOR_SITES,addHirakataTactical}=await load('hirakata-tactical.js');

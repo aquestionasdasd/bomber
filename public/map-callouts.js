@@ -64,7 +64,12 @@ export function drawMapShapes(ctx, shapes, {bounds, px, pz, scale, large = false
     ctx.beginPath();ctx.moveTo(px(points[0][0]), pz(points[0][1]));
     for (const [x, z] of points.slice(1)) ctx.lineTo(px(x), pz(z));
     if (polygon) ctx.closePath();
-    if (polygon && !outline) ctx.fill(); else ctx.stroke();
+    for(const hole of shape.holes||[]){
+      ctx.moveTo(px(hole[0][0]),pz(hole[0][1]));
+      for(let k=1;k<hole.length;k++)ctx.lineTo(px(hole[k][0]),pz(hole[k][1]));
+      ctx.closePath();
+    }
+    if (polygon && !outline) ctx.fill('evenodd'); else ctx.stroke();
     ctx.restore();
   }
   for (const shape of shapes || []) {

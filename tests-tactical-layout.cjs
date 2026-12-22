@@ -10,7 +10,14 @@ function inspectTacticalLayout(map,navigation,THREE,buildings){
   assert.equal(new Set(solids.map(c=>c.layoutId)).size,10);
   assert.equal(awnings.length,3,'All three projecting awnings also receive thin overhead support');
   assert.deepEqual(awnings.map(c=>c.layoutId).sort(),['a-cafe/awning','b-dining/awning','mid-newsstand/awning']);
-  assert.equal(extra.length,13);assert.ok(extra.every(c=>c.kind==='tactical'));
+  assert.equal(extra.length,17);
+  assert.ok(extra.slice(0,13).every(c=>c.kind==='tactical'));
+  const shelter=extra.slice(13);
+  assert.ok(shelter.every(c=>c.kind==='overhead'&&c.base>1));
+  assert.ok(map.collision.blocked(-8.8,48,.1,4.25,.65),'waiting shelter roof is solid');
+  assert.ok(!map.collision.blocked(-8.8,48,.4,5.04),'roof top is clear');
+  assert.ok(map.collision.segmentClear(-13,50,-4,50,.42,0),'clear path below the roof edge');
+  for(const site of map.sites)assert.ok(navigation.isWalkable(site.x,site.z),'clear centre at '+site.id);
   for(const awning of awnings){
     assert.ok(awning.base>3&&awning.height-awning.base<.23,'Awning support follows the thin roof, leaving the lower passage open');
     const x=(awning.minX+awning.maxX)/2,z=(awning.minZ+awning.maxZ)/2;

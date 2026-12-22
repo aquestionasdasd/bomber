@@ -1,15 +1,32 @@
+import {createRebuilt} from './architecture.js';
+import {editions,installStudio} from './studio.js';
 import { createCollisionIndex } from './collision.js';
 import { SITE_AREAS } from './site-areas.js';
 import { TACTICAL_BUILDINGS, TACTICAL_PROP_MOVES, createTacticalMetadata } from './tactical-layout.js';
 import {createHirakataMap} from './hirakata-map.js';
 import {addHashimotoSurvey} from './station-survey-details.js';
 import {createTrcMap} from './trc-map.js';
+import {createWombMap} from './womb-map.js';
 
-export const MAP_CATALOG=Object.freeze([{id:'hashimoto',name:'橋本駅'},{id:'hirakata',name:'枚方市駅'},{id:'trc',name:'TRC 同人音楽即売会'}]);
-export function normalizeMapId(id){return ['hirakata','trc'].includes(id)?id:'hashimoto';}
+export const MAP_CATALOG=Object.freeze([{id:'hashimoto',name:'橋本駅'},{id:'hirakata',name:'枚方市駅'},{id:'trc',name:'TRC 同人音楽即売会'},{id:'womb',name:'WOMB / 4フロアクラブ'}]);
+export function normalizeMapId(id){return MAP_CATALOG.some(m=>id===m.id||id===m.id+'-v2'||id===m.id+'-v3')?id:'hashimoto';}
 
 // Hand-built two-site Hashimoto station arena. East +X, north -Z.
 export function createMap(THREE, scene, id='hashimoto') {
+  if(typeof id==='string'&&id.endsWith('-v3')&&normalizeMapId(id)===id)return createRebuilt(THREE,scene,id.slice(0,-3));
+  if(typeof id==='string'&&id.endsWith('-v2')&&normalizeMapId(id)===id){
+    const key=id.slice(0,-3),edition=editions[key];
+    const arena=key==='womb'?createWombMap(THREE,scene,edition):
+      key==='trc'?createTrcMap(THREE,scene,edition):
+      key==='hirakata'?createHirakataMap(THREE,scene,edition):createMap(THREE,scene,key);
+    if(key!=='hirakata')installStudio(THREE,key,arena);
+    arena.variantId=id;
+    arena.stats.collisionShapes=arena.colliders.length;
+    arena.stats.renderBatches=(arena.stats.renderBatches||0)+edition.zones.length+(key==='trc'?1:0);
+    arena.world.updateMatrixWorld(true);
+    return arena;
+  }
+  if(id==='womb')return createWombMap(THREE,scene);
   if(id==='trc')return createTrcMap(THREE,scene);
   if(id==='hirakata')return createHirakataMap(THREE,scene);
   const world = new THREE.Group(); world.name = 'HASHIMOTO / North Exit Arena'; scene.add(world);
@@ -538,8 +555,33 @@ export function createMap(THREE, scene, id='hashimoto') {
   label('B → ミウィ前広場','MEWE / SHOPPING & DINING',15.145,2.75,-10.1,6.4,1.35,'#b9d7c4','#344f56',Math.PI/2);
   // These head-height cases add distinct planting pockets without moving any
   // original plant destination or forcing all plants to the zone centre.
-  crate(-35.6,-22.4,3.2,2.55,2.4,0,M.slate);colliders.at(-1).layoutRole='site-cover-A';
-  crate(39,-8,4.8,2.5,3.8,0,M.teal);colliders.at(-1).layoutRole='site-cover-B';
+  crate(-35.6,-22.4,3.6,2.55,2.1,0,M.slate);colliders.at(-1).layoutRole='site-cover-A';
+  crate(39,-8,3.9,2.5,4.4,0,M.teal);colliders.at(-1).layoutRole='site-cover-B';
+  // The planting bed anchors a roof at the west entrance. Both supports
+  // stay in its footprint so the route on either side keeps its full width.
+  const shelter=[];
+  function shelterPart(x,y,z,w,h,d,mat){
+    box(x,y,z,w,h,d,mat);
+    shelter.push([x,y,z,w,h,d]);
+  }
+  for(const x of [-10.5,-7.1]){
+    shelterPart(x,2.91,48,.26,3.34,.46,M.metal);
+    box(x,3.23,48.24,.13,2.36,.028,M.wood);
+  }
+  shelterPart(-8.8,4.81,48,9.8,.46,4.6,M.metal);
+  for(const dir of [-1,1]){
+    box(-8.8,4.94,48+dir*2.31,9.78,.15,.04,M.teal);
+    box(-8.8,4.57,48+dir*1.8,9.16,.02,.15,M.light);
+  }
+  for(let i=0;i<16;i++)box(-13.24+i*.59,4.562,48,.16,.036,3.36,M.wood);
+  shelterPart(-8.8,3.61,48,3.14,1.32,.15,M.dark);
+  label('←  A    北口','NORTH EXIT    /    BUS',-8.8,3.61,48.083,3.12,1.30,'#ffdf98','#28434e');
+  // A split pedestrian crossing, with a break at the loading lane.
+  for(const dir of [-1,1])for(let i=0;i<9;i++){
+    const x=dir*(1.85+i*.93);
+    box(x,.014,58,.54,.014,4.2,i===8?M.yellow:M.chalk);
+  }
+  for(const x of [-5.4,5.4])for(const z of [52,48,44,40])box(x,.018,z,.14,.011,2.5,M.yellow);
   for(let x=-34;x<=-20;x+=7){box(x,.35,66,5.5,.7,1.2,M.stone);box(x,.73,66,5.8,.12,1.4,M.ivory);}
   function lamp(x,z,ry=0,flag=false){cylinder(x,3.6,z,.075,7.2,M.metal);cylinder(x,.2,z,.24,.4,M.metal);box(x,7.2,z,1.7,.16,.68,M.metal,ry);box(x,7.1,z,1.42,.07,.47,M.light,ry);if(flag){box(x+.72,4.9,z,1.18,3.5,.06,M.dark);banner(x+.72,4.9,z+.045,1.1,3.4);}}
   for(const [x,z,flag]of[[-73,47,true],[-48,3,false],[-10,56,true],[47,50,true],[69,22,false],[19,-22,true],[-61,-31,false],[-5,-64,false]])lamp(x,z,.2,flag);
@@ -723,6 +765,7 @@ export function createMap(THREE, scene, id='hashimoto') {
   batchTarget=batches;
   // The overhead station slab is still physical above the concourse, but the
   // plan now shows its outline rather than painting the ground passage shut.
+  for(const dims of shelter)physical(...dims,{kind:'overhead'});
   for(let i=0;i<colliders.length;i++){
     const collider=colliders[i];
     if(collider.kind==='overhead'){
@@ -733,5 +776,5 @@ export function createMap(THREE, scene, id='hashimoto') {
   world.updateMatrixWorld(true);
   const collision=createCollisionIndex(colliders);
   const rangeArea={spawn:{x:-20.75,z:-25.5,yaw:0},targets:[{x:-25.2,z:-38},{x:-20.75,z:-39},{x:-16.4,z:-40},{x:-23.7,z:-44.5},{x:-17.6,z:-45.5},{x:-25.2,z:-49.5},{x:-20.7,z:-50.5},{x:-16.4,z:-52.2}]};
-  return {world,bounds,colliders,collision,mapShapes,surveyDetails,sites,teamSpawns,lanes,landmarks,zones,callouts,ramps,rangeArea,layout,spawn:{x:0,z:65,yaw:0},enemySpawns:teamSpawns.defend,spawnYaw:{attack:0,defend:1.93878},buyAreas:{attack:{x:0,z:65,radius:12,minX:-82,maxX:82,minZ:18,maxZ:82},defend:{x:0,z:-72,radius:10,minX:-82,maxX:82,minZ:-82,maxZ:-2}},combatBounds:bounds,menuCamera:{position:[-47,10,-4],target:[-31,6,-37]},origin:{lat:35.5949,lon:139.34497},stats:{mode:'arena',width:164,depth:164,area:26896,buildings:16+TACTICAL_BUILDINGS.length,sites:2,routes:3,collisionShapes:colliders.length,renderBatches:batches.size+tacticalBatches.size+surveyBatches.size}};
+  return {world,bounds,colliders,collision,mapShapes,surveyDetails,sites,teamSpawns,lanes,landmarks,zones,callouts,ramps,rangeArea,layout,spawn:{x:0,z:65,yaw:0},enemySpawns:teamSpawns.defend,spawnYaw:{attack:0,defend:1.93878},buyAreas:{attack:{x:0,z:65,radius:12,minX:-82,maxX:82,minZ:45,maxZ:82},defend:{x:0,z:-72,radius:10,minX:-82,maxX:82,minZ:-82,maxZ:-40}},combatBounds:bounds,menuCamera:{position:[-47,10,-4],target:[-31,6,-37]},origin:{lat:35.5949,lon:139.34497},stats:{mode:'arena',width:164,depth:164,area:26896,buildings:16+TACTICAL_BUILDINGS.length,sites:2,routes:3,collisionShapes:colliders.length,renderBatches:batches.size+tacticalBatches.size+surveyBatches.size}};
 }

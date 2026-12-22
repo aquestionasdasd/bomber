@@ -1,3 +1,4 @@
+import { isLobbedSkill, validThrowFlight, throwDelay } from './skill-throw.js';
 import { FROST_SKILLS } from './abilities.js';
 import { skillProjectilePosition } from './character-skills.js';
 
@@ -16,7 +17,7 @@ function validEvent(event,now){
     ||!identifier(event.sourceId)||!['red','blue'].includes(event.team)||!Number.isSafeInteger(event.round)||event.round<1
     ||![event.x,event.y,event.z,event.fromX,event.fromY,event.fromZ].every(coordinate)||![event.startedAt,event.triggerAt,event.endsAt].every(value=>Number.isFinite(value)&&value>=0))return false;
   const spec=specs[event.type],personal=event.type==='frost-unravel';
-  return event.flight===spec.flight&&event.radius===spec.radius&&Math.abs(event.triggerAt-event.startedAt-spec.delay)<1e-7&&Math.abs(event.endsAt-event.triggerAt-spec.tail)<1e-7
+  return (isLobbedSkill(event.type)?validThrowFlight(event):event.flight===spec.flight)&&event.radius===spec.radius&&Math.abs(event.triggerAt-event.startedAt-(isLobbedSkill(event.type)?throwDelay(event,spec.flight,spec.delay):spec.delay))<1e-7&&Math.abs(event.endsAt-event.triggerAt-spec.tail)<1e-7
     &&(personal?Math.hypot(event.x-event.fromX,event.y-event.fromY,event.z-event.fromZ)<1e-7:Math.hypot(event.x-event.fromX,event.z-event.fromZ)<=spec.range+1e-7)
     &&now>=event.startedAt&&now<event.endsAt;
 }
@@ -111,7 +112,10 @@ export function createFrostSkillFX(THREE,camera){
         }
         rendered++;continue;
       }
-      if(age<event.flight){const point=skillProjectilePosition(event,now);if(!point||![point.x,point.y,point.z].every(coordinate))continue;write(knots,point.x,point.y,point.z,.7,.7,.7,reducedMotion?0:age*2,age*2,0);rendered++;continue;}
+      // The mist starts exactly on the gameplay trigger. Rounding can
+      // otherwise keep the projectile visible on that first smoke frame.
+      const airborne=event.type==='frost-mist'?after<0:age<event.flight;
+      if(airborne){const point=skillProjectilePosition(event,now);if(!point||![point.x,point.y,point.z].every(coordinate))continue;write(knots,point.x,point.y,point.z,.7,.7,.7,reducedMotion?0:age*2,age*2,0);rendered++;continue;}
       if(event.type==='frost-mist')write(mists,event.x,event.y,event.z,event.radius,event.radius,event.radius);
       else{
         write(knots,event.x,event.y,event.z,.65,.65,.65,-Math.PI/2,0,0);

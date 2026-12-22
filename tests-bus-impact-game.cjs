@@ -106,7 +106,34 @@ async function main() {
 
 
  const local=harness({realMap:true});
- function setup(h=local){h.reset();h.run("selectArena('hirakata');resetTraffic();elapsed=10;match.phase='live';soundEnabled=true;volume=.45;audioCalls.length=0;netCues.length=0;netSeenCueSequence=0;onlinePlaying=true;online={host:true};Object.assign(player,{x:-20,z:20,y:0});var p={x:-20,z:13,yaw:0};");}
+ const rebuilt=process.argv.includes('--rebuild');
+ const arena=rebuilt?'hirakata-v3':'hirakata';
+ const impact=rebuilt?{x:-7,z:23,yaw:0}:{x:-20,z:13,yaw:0};
+ function setup(h=local){h.reset();h.run(`selectArena('${arena}');resetTraffic();elapsed=10;match.phase='live';soundEnabled=true;volume=.45;audioCalls.length=0;netCues.length=0;netSeenCueSequence=0;onlinePlaying=true;online={host:true};Object.assign(player,{x:-20,z:20,y:0});var p=${JSON.stringify(impact)};`);}
+ if(rebuilt)check('the bus fits next to the west curve but cannot pass through it',()=>{
+  setup();
+  assert.ok(local.run("busCanDrive({x:-54,z:9,yaw:0},{x:-54,z:10,yaw:0})"));
+  assert.equal(local.run("busCanDrive({x:-55,z:9,yaw:0},{x:-54,z:9,yaw:0})"),false);
+ });
+ if(rebuilt)check('board at south stop, drive around the bend, hit the island and reset',()=>{
+  setup();
+  assert.equal(local.run(`
+    elapsed=2.5;
+    const stopPose=map.traffic.poses(elapsed)[0];
+    relocate(map.landmarks.find(m=>m.id==='south-stop'));
+    busInteract() && map.traffic.service.damageDriver(stopPose.id,player.id,100,elapsed) && busInteract() && busDriving()
+  `),true);
+  local.run(`
+    mode='play';keys.add('KeyW');keys.add('KeyA');
+    for(let i=0;i<100;i++){elapsed+=1/60;updateTraffic(1/60);}
+    keys.clear();
+  `);
+  assert.ok(local.run('map.destruction.snapshot()'));
+  assert.equal(local.run('map.collision.blocked(-7,30,.36,0)'),false);
+  assert.equal(local.run("audioCalls.filter(a=>a[0]==='bus-break').length"),1);
+  local.run('resetTraffic()');
+  assert.ok(local.run('map.collision.blocked(-7,30,.36,0)'));
+ });
  check('only actual moving host demolition emits one cue at contact, never the bay center',()=>{
   setup();local.run("busCanDrive(p,p,{owner:player.id,speed:4,busId:'north-1'})");assert.equal(local.run("audioCalls.filter(a=>a[0]==='bus-break').length"),1);assert.equal(local.run("netCues.filter(c=>c.type==='bus-break').length"),1);
   const cue=copy(local.run("netCues.find(c=>c.type==='bus-break')")),point=copy(local.run('map.destruction.impactPoints()[0]'));near(cue.x,point.x,'contactX');near(cue.y,point.y,'contactY');near(cue.z,point.z,'contactZ');near(local.run("audioCalls.find(a=>a[0]==='bus-break')[1].distance"),Math.hypot(cue.x+20,cue.z-20),'actual sound distance');assert.ok(local.run('map.destruction.fx.children.length===3'));
@@ -116,14 +143,14 @@ async function main() {
   local.run("map.destruction.reset();elapsed+=.66;busCanDrive(p,p,{owner:player.id,speed:4,busId:'a'})");assert.equal(local.run('audioCalls.length'),2);local.run("resetTraffic();busCanDrive(p,p,{owner:player.id,speed:4,busId:'a'})");assert.equal(local.run('audioCalls.length'),3);
  });
  check('unowned, slow, empty road and guest prediction produce no new sound or geometry damage',()=>{
-  for(const code of["busCanDrive(p,p)","busCanDrive(p,p,{owner:player.id,speed:.49})","busCanDrive({x:4,z:65,yaw:0},{x:4,z:65,yaw:0},{owner:player.id,speed:8})","online.host=false;busCanDrive(p,p,{owner:player.id,speed:8})"]){setup();local.run(code);assert.equal(local.run('audioCalls.length'),0);assert.equal(local.run('netCues.length'),0);assert.equal(local.run('map.destruction.snapshot()'),'');}
+  for(const code of["busCanDrive(p,p)","busCanDrive(p,p,{owner:player.id,speed:.49})","var stop=map.traffic.poses(3)[0];busCanDrive(stop,stop,{owner:player.id,speed:8})","online.host=false;busCanDrive(p,p,{owner:player.id,speed:8})"]){setup();local.run(code);assert.equal(local.run('audioCalls.length'),0);assert.equal(local.run('netCues.length'),0);assert.equal(local.run('map.destruction.snapshot()'),'');}
  });
  check('host muted demolition still shares one receipt, consumes it without later playback',()=>{
   setup();local.run("soundEnabled=false;busCanDrive(p,p,{owner:player.id,speed:4})");assert.equal(local.run('audioCalls.length'),0);assert.equal(local.run('netCues.length'),1);local.run('soundEnabled=true;map.destruction.update(elapsed+.1)');assert.equal(local.run('audioCalls.length'),0);
  });
  check('independent hostguestJSON shares contact debris and audio once; fresh joins remain silent',()=>{
   setup();const guest=harness({realMap:true});local.run("makeBot({x:0,z:60},0,'red',{id:'red-0',team:'red',primary:null,secondary:'classic',armor:0,credits:800,kit:new DuelistKit({character:'nope'})});var remote=bots[0];remote.id='red-0';remote.remoteId='guest';roster=[roster[0],remote.record];online={host:true,room:{code:'BUSROOM1'},session:{memberId:'host',hostId:'host'},send:p=>{captured=JSON.parse(JSON.stringify(p))}};netParticipants.set('guest','red-0');netClock=0;tickOnline(.1)");
-  guest.reset();guest.run("selectArena('hirakata');soundEnabled=true;volume=.45;audioCalls.length=0;onlinePlaying=true;online={host:false,room:{code:'BUSROOM1'},session:{memberId:'guest',hostId:'host'},send:()=>{}};netParticipants.set('guest','red-0')");guest.sandbox.transfer=copy(local.run('captured'));guest.run("receiveNetPacket('host',transfer)");assert.equal(guest.run('audioCalls.length'),0);
+  guest.reset();guest.run(`selectArena('${arena}');soundEnabled=true;volume=.45;audioCalls.length=0;onlinePlaying=true;online={host:false,room:{code:'BUSROOM1'},session:{memberId:'guest',hostId:'host'},send:()=>{}};netParticipants.set('guest','red-0')`);guest.sandbox.transfer=copy(local.run('captured'));guest.run("receiveNetPacket('host',transfer)");assert.equal(guest.run('audioCalls.length'),0);
   local.run("elapsed+=.1;busCanDrive(p,p,{owner:player.id,speed:6,busId:'south-0'});netClock=0;tickOnline(.1)");const packet=copy(local.run('captured'));assert.ok(Buffer.byteLength(JSON.stringify(packet))<65536);guest.sandbox.transfer=packet;guest.run("receiveNetPacket('host',transfer)");assert.equal(guest.run('map.destruction.snapshot()'),local.run('map.destruction.snapshot()'));assert.equal(guest.run("audioCalls.filter(a=>a[0]==='bus-break').length"),1);assert.ok(guest.run('map.destruction.fx.children[0].count>=96'));
   const cue=packet.cues.find(c=>c.type==='bus-break'),pos=guest.run('(()=>{const m=new THREE.Matrix4();map.destruction.fx.children[0].getMatrixAt(0,m);return new THREE.Vector3().setFromMatrixPosition(m)})()');near(pos.x,cue.x,'guest contactX',.03);near(pos.z,cue.z,'guest contactZ',.03);
   guest.run("receiveNetPacket('host',transfer)");assert.equal(guest.run("audioCalls.filter(a=>a[0]==='bus-break').length"),1);

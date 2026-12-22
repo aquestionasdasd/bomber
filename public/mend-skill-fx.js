@@ -1,3 +1,5 @@
+import { particleSurface } from './graphics.js';
+import { isLobbedSkill, validThrowFlight, throwDelay } from './skill-throw.js';
 import { skillProjectilePosition } from './character-skills.js';
 import { MEND_SKILLS } from './abilities.js';
 
@@ -18,8 +20,8 @@ function validEvent(event,now){
     ||![event.x,event.y,event.z,event.fromX,event.fromY,event.fromZ].every(coordinate)
     ||![event.startedAt,event.triggerAt,event.endsAt].every(value=>Number.isFinite(value)&&value>=0))return false;
   const spec=specs[event.type];
-  return event.flight===spec.flight&&event.radius===spec.radius
-    &&Math.abs(event.triggerAt-event.startedAt-spec.flight)<1e-7&&Math.abs(event.endsAt-event.triggerAt-spec.tail)<1e-7
+  return (isLobbedSkill(event.type)?validThrowFlight(event):event.flight===spec.flight)&&event.radius===spec.radius
+    &&Math.abs(event.triggerAt-event.startedAt-(isLobbedSkill(event.type)?event.flight:spec.flight))<1e-7&&Math.abs(event.endsAt-event.triggerAt-spec.tail)<1e-7
     &&(event.type!=='mend-heal'||Object.hasOwn(event,'targetId')&&identifier(event.targetId))&&now>=event.startedAt&&now<event.endsAt;
 }
 function seed(id){let value=2166136261;for(let i=0;i<id.length;i++)value=Math.imul(value^id.charCodeAt(i),16777619);return (value>>>0)/4294967296;}
@@ -30,7 +32,7 @@ function acquireAssets(THREE){
     const geometries=new Set(),materials=new Set(),transform=new THREE.Object3D();
     const flowerMaterial=new THREE.MeshStandardMaterial({color:'#ffffff',vertexColors:true,roughness:.84,metalness:0});flowerMaterial.name='MEND botanical finish / seed, petal and leaves';
     const cloudMaterial=new THREE.MeshStandardMaterial({color:'#ffffff',vertexColors:true,roughness:1,metalness:0,side:THREE.DoubleSide,opacity:1,transparent:false,depthWrite:true});cloudMaterial.name='MEND botanical finish / opaque warm pollen';
-    const fadeMaterial=new THREE.MeshBasicMaterial({color:'#ffffff',vertexColors:true,transparent:true,opacity:1,depthWrite:false,depthTest:true,side:THREE.DoubleSide});fadeMaterial.name='MEND botanical finish / gentle translucent cues';fadeMaterial.forceSinglePass=true;
+    const fadeMaterial=particleSurface(new THREE.MeshBasicMaterial({color:'#ffffff',vertexColors:true,transparent:true,opacity:1,depthWrite:false,depthTest:true,side:THREE.DoubleSide}),'mendOpacity');fadeMaterial.name='MEND botanical finish / gentle translucent cues';fadeMaterial.forceSinglePass=true;
     fadeMaterial.onBeforeCompile=shader=>{
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float mendOpacity;\nvarying float vMendOpacity;').replace('#include <begin_vertex>','#include <begin_vertex>\nvMendOpacity=mendOpacity;');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vMendOpacity;').replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.a *= vMendOpacity;');

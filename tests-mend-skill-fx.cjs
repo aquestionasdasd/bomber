@@ -5,6 +5,7 @@ const {pathToFileURL}=require('node:url');
 async function main(){
   const load=file=>import(pathToFileURL(path.join(__dirname,'public',file)).href);
   const [THREE,{createMendSkillFX},{createCharacterSkills,skillProjectilePosition},{MEND_SKILLS}]=await Promise.all([load('vendor/three.module.js'),load('mend-skill-fx.js'),load('character-skills.js'),load('abilities.js')]);
+  const {throwGravity}=await load('skill-throw.js');
   const owner={id:'caster',team:'blue',x:0,y:0,z:0,hp:100,alive:true};
   function events(){const engine=createCharacterSkills();return [engine.cast('mend-seeds',owner,{x:6,y:.12,z:-8},0,1),engine.cast('mend-pollen',owner,{x:4,y:1.7,z:-8},0,1),engine.cast('mend-heal',owner,{x:2,y:0,z:0,targetId:'friend'},0,1)];}
   const pool=(fx,token)=>{const mesh=fx.group.children.find(node=>node.name.includes(token));assert.ok(mesh,token);return mesh;};
@@ -24,17 +25,20 @@ async function main(){
       fx.update(data,now);assert.equal(projectiles.count,2);
       for(let i=0;i<2;i++){const actual=pose(projectiles,i).p,expected=skillProjectilePosition(data[i],now);close(actual.x,expected.x);close(actual.y,expected.y);close(actual.z,expected.z);}
     }
-    close(skillProjectilePosition(data[0],.325).y,(1.7+.12)/2+1.4);close(skillProjectilePosition(data[1],.275).y,1.7+.8);
-    fx.update(data,.55);assert.equal(projectiles.count,1);assert.equal(pool(fx,'opaque warm pollen').count,1);
-    fx.update(data,.65);assert.equal(projectiles.count,0);assert.equal(pool(fx,'ground growth').count,12);
+    for(const e of data.slice(0,2)){
+      close(skillProjectilePosition(e,e.flight/2).y,(e.fromY+e.y)/2+throwGravity(e.type)*e.flight**2/8);
+    }
+    fx.update(data,data[1].flight);assert.equal(projectiles.count,1);assert.equal(pool(fx,'opaque warm pollen').count,1);
+    fx.update(data,data[0].flight);assert.equal(projectiles.count,0);assert.equal(pool(fx,'ground growth').count,12);
     const border=pose(pool(fx,'seed borders'));close(border.p.y,.095);close(border.s.x,4.5);
     fx.update(data,Math.max(...data.map(event=>event.endsAt)));assert.equal(fx.group.visible,false);assert.equal(fx.group.userData.activeEvents,0);assert.ok(fx.group.children.every(mesh=>mesh.count===0&&!mesh.visible));fx.dispose();
   });
 
   test('pollen is a fixed opaque two-sided depth-tested4.2m sphere for9s and every decoration is nonhit',()=>{
     const camera=new THREE.PerspectiveCamera(),fx=createMendSkillFX(THREE,camera),data=events(),cloud=pool(fx,'opaque warm pollen');
-    for(const now of [.55,1,4,9.549999]){fx.update(data,now);assert.equal(cloud.count,1);const p=pose(cloud);close(p.p.y,1.7);close(p.s.x,4.2);close(p.s.y,MEND_SKILLS.pollenRadius);close(p.s.z,MEND_SKILLS.pollenRadius);}
-    fx.update(data,9.55);assert.equal(cloud.count,0,'Pollen expires at its exact strengthened boundary');
+    const landing=data[1].flight;
+    for(const now of [landing,1,4,landing+8.999999]){fx.update(data,now);assert.equal(cloud.count,1);const p=pose(cloud);close(p.p.y,1.7);close(p.s.x,4.2);close(p.s.y,MEND_SKILLS.pollenRadius);close(p.s.z,MEND_SKILLS.pollenRadius);}
+    fx.update(data,landing+9);assert.equal(cloud.count,0,'Pollen expires at its exact strengthened boundary');
     assert.equal(cloud.material.side,THREE.DoubleSide);assert.equal(cloud.material.transparent,false);assert.ok(cloud.material.opacity>=.98);assert.equal(cloud.material.depthWrite,true);assert.equal(cloud.material.depthTest,true);
     fx.update(data,1);fx.group.updateMatrixWorld(true);
     for(const origin of [[4,1.7,1],[4,1.7,-8]]){const ray=new THREE.Raycaster(new THREE.Vector3(...origin),new THREE.Vector3(0,0,-1)),hits=[];THREE.InstancedMesh.prototype.raycast.call(cloud,ray,hits);assert.ok(hits.length,'Both outside and inside the actual cloud see its enclosing surface');}

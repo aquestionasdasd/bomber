@@ -17,16 +17,16 @@ async function main(){
   test('real C/Q engine projectiles keep the fixed raised-floor endpoints and shared .8 arc at20/60/144Hz',()=>{
     const camera=new THREE.PerspectiveCamera(),fx=createFrostSkillFX(THREE,camera),data=events(3.2),knot=pool(fx,'plaid clasps');assert.ok(data.every(Boolean));
     for(const event of data.slice(0,2))for(const hz of[20,60,144])for(const t of[0,.25,.5,.999]){const now=event.flight*t;fx.update([event],now);assert.equal(knot.count,1);const actual=pose(knot).p,expected=skillProjectilePosition(event,now);for(const key of['x','y','z'])close(actual[key],expected[key]);finite(fx,camera);}
-    fx.update([data[0]],.55);close(pose(knot).p.y,3.32);close(pose(knot).p.z,-8);fx.dispose();
+    fx.update([data[0]],data[0].flight);close(pose(knot).p.y,3.32);close(pose(knot).p.z,-8);fx.dispose();
   });
 
   test('stitches show only supported thin inner/outer rings and cross ties, leaving all center/outer space empty',()=>{
     const camera=new THREE.PerspectiveCamera(),fx=createFrostSkillFX(THREE,camera),event=events(3.2)[0],ribbon=pool(fx,'supported inner'),groundHeight=()=>3.2,reachable=(origin,point)=>{close(Math.hypot(origin.x-event.x,origin.z-event.z),2.35);close(origin.y,3.2);close(point.y,3.2);return true;};
-    fx.update([event],.549999,{groundHeight,reachable});assert.equal(ribbon.count,0);
-    fx.update([event],.55,{groundHeight,reachable});assert.equal(ribbon.count,72);close(pose(ribbon).s.z,.009);
-    fx.update([event],.8,{groundHeight,reachable});assert.equal(ribbon.count,72);close(pose(ribbon).s.z,.018);
+    fx.update([event],event.flight-1e-6,{groundHeight,reachable});assert.equal(ribbon.count,0);
+    fx.update([event],event.flight,{groundHeight,reachable});assert.equal(ribbon.count,72);close(pose(ribbon).s.z,.009);
+    fx.update([event],event.triggerAt,{groundHeight,reachable});assert.equal(ribbon.count,72);close(pose(ribbon).s.z,.018);
     for(let i=0;i<ribbon.count;i++){const actual=pose(ribbon,i);close(actual.p.y,3.285);const points=ribbon.geometry.attributes.position;for(let j=0;j<points.count;j++){const p=new THREE.Vector3().fromBufferAttribute(points,j).applyMatrix4(actual.matrix),r=Math.hypot(p.x-event.x,p.z-event.z);assert.ok(r>=.9&&r<=3.8,`No ice in the safe center/outside: ${r}`);}}
-    fx.update([event],8.8,{groundHeight,reachable});assert.equal(fx.group.visible,false);assert.equal(ribbon.count,0);fx.dispose();
+    fx.update([event],event.endsAt,{groundHeight,reachable});assert.equal(fx.group.visible,false);assert.equal(ribbon.count,0);fx.dispose();
   });
 
   test('ring support checks both ends/middle and short projected LOS; holes, upper floors, steps and bad callbacks fail closed',()=>{
@@ -48,9 +48,9 @@ async function main(){
   });
 
   test('mist uses a single opaque fixed radius3.5 sphere from arrival through exact9s with no drift/extra faces',()=>{
-    const camera=new THREE.PerspectiveCamera(),fx=createFrostSkillFX(THREE,camera),event=events(3.2)[1],mist=pool(fx,'fixed opaque');fx.update([event],.499999);assert.equal(mist.count,0);
-    for(const now of[.5,1,3,9.499999]){fx.update([event],now);assert.equal(mist.count,1);const actual=pose(mist);close(actual.p.y,4.6);close(actual.p.z,-8);for(const size of actual.s.toArray())close(size,3.5);}
-    assert.equal(mist.material.transparent,false);assert.equal(mist.material.opacity,1);assert.equal(mist.material.depthWrite,true);assert.equal(mist.material.side,THREE.DoubleSide);assert.equal(mist.geometry.index.count/3,1216);fx.update([event],9.5);assert.equal(mist.count,0);fx.dispose();
+    const camera=new THREE.PerspectiveCamera(),fx=createFrostSkillFX(THREE,camera),event=events(3.2)[1],mist=pool(fx,'fixed opaque');fx.update([event],event.triggerAt-1e-6);assert.equal(mist.count,0);
+    for(const now of[event.triggerAt,1,3,event.endsAt-1e-6]){fx.update([event],now);assert.equal(mist.count,1);const actual=pose(mist);close(actual.p.y,4.6);close(actual.p.z,-8);for(const size of actual.s.toArray())close(size,3.5);}
+    assert.equal(mist.material.transparent,false);assert.equal(mist.material.opacity,1);assert.equal(mist.material.depthWrite,true);assert.equal(mist.material.side,THREE.DoubleSide);assert.equal(mist.geometry.index.count/3,1216);fx.update([event],event.endsAt);assert.equal(mist.count,0);fx.dispose();
   });
 
   test('unravelling plaid stays on the current living grounded actor and cannot resume after air/death/removal/team changes',()=>{

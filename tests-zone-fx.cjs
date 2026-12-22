@@ -174,7 +174,8 @@ async function main() {
     assert.ok(begin >= 0 && end > begin, `The real ${name} implementation must be available for support-height checks`);
     return gameSource.slice(begin, end);
   };
-  const getZoneFloor = new Function('map', 'clamp', `${gameFunction('rampFloor', 'moveEntity')}\n${gameFunction('getZoneFloor', 'getZoneTarget')}\nreturn getZoneFloor;`)(arena, (n, low, high) => Math.max(low, Math.min(high, n)));
+  const {movementTop,rampHeight}=await load('collision.js');
+  const getZoneFloor = new Function('map', 'movementTop', 'rampHeight', 'clamp', `${gameFunction('rampFloor', 'moveEntity')}\n${gameFunction('getZoneFloor', 'getZoneTarget')}\nreturn getZoneFloor;`)(arena, movementTop, rampHeight, (n, low, high) => Math.max(low, Math.min(high, n)));
   const down = new THREE.Raycaster(), floorChecks = [];
   for (const sample of [
     { name: 'eastern deck', x: 62, y: 3.2, z: -11.5 },
@@ -224,7 +225,7 @@ async function main() {
   assert.equal(arenaRailColliders.length, 87, 'The real map adds upper handrail collision without replacing its original geometry');
   assert.equal(crypto.createHash('sha256').update(JSON.stringify(arenaRailColliders)).digest('hex'), 'e3778031958951695436040ea1e6a826febdb4303f08cdea9f2ff1b478cead12', 'The approved handrail collisions remain unchanged when roof support is added');
   assert.equal(arenaSurfaceColliders.length, 30, 'Visible roofs, seats and the connecting sill gain independent support slabs');
-  assert.equal(arena.colliders.length, 192, 'Ten new buildings and three awning supports append after the179 verified old shapes');
+  assert.equal(arena.colliders.length, 196, 'The plaza shelter adds a roof, two posts and one sign to the 192 existing shapes');
   const invalid = [null, {}, { ...ember, type: 'unknown' }, { ...ember, id: '' }, { ...ember, x: Infinity }, { ...ember, x: 1001 }, { ...ember, y: NaN }, { ...ember, radius: 99 }, { ...ember, endsAt: 11 }, { ...ember, startedAt: -1 }];
   fx.update(invalid, 11); assert.equal(fx.group.visible, false); fx.update([ember], NaN); assert.equal(fx.group.visible, false);
   for (let i = 0; i < 500; i++) fx.update(i % 4 ? [ember, frost] : [], 10 + (i % 480) / 100, { reducedMotion: i % 3 === 0 });

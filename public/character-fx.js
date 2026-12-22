@@ -1,3 +1,6 @@
+import { particleSurface } from './graphics.js';
+import { TEAM_ABILITIES } from './team-abilities.js';
+
 // Ground-only ability cues. All poses derive from event timestamps, so joining
 // midway or replaying an authoritative event never restarts its animation.
 export function createCharacterFX(THREE) {
@@ -6,7 +9,7 @@ export function createCharacterFX(THREE) {
   let disposed=false;
   function batch(name,geometry,capacity,color,opacity){
     const alpha=new THREE.InstancedBufferAttribute(new Float32Array(capacity),1);alpha.setUsage(THREE.DynamicDrawUsage);geometry.setAttribute('fxOpacity',alpha);geometries.add(geometry);
-    const material=new THREE.MeshBasicMaterial({color,transparent:true,opacity,side:THREE.DoubleSide,depthWrite:false,depthTest:true,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+    const material=particleSurface(new THREE.MeshBasicMaterial({color,transparent:true,opacity,side:THREE.DoubleSide,depthWrite:false,depthTest:true,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),'fxOpacity');
     material.name=`Character cue / ${name}`;material.forceSinglePass=true;
     material.onBeforeCompile=shader=>{
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float fxOpacity;\nvarying float vFxOpacity;').replace('#include <begin_vertex>','#include <begin_vertex>\nvFxOpacity=fxOpacity;');
@@ -62,7 +65,7 @@ export function createCharacterFX(THREE) {
           }
         }
       }else{
-        const pulse=Math.min(2,Math.floor(age/2)),pulseAge=age-pulse*2,progress=clamp(pulseAge/2,0,1),radius=Math.min(30,event.radius);
+        const pulse=Math.min(2,Math.floor(age/2)),pulseAge=age-pulse*2,progress=clamp(pulseAge/2,0,1),radius=Math.min(TEAM_ABILITIES.reconRadius,event.radius);
         const startRadius=Math.min(.35,radius),distance=reducedMotion?radius:startRadius+(radius-startRadius)*progress;
         const fade=Math.pow(1-progress,.65)*(.35+.65*Math.min(1,pulseAge/.16));
         write(recon,event.x,y,event.z,distance,distance,fade);
