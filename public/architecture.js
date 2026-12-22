@@ -29,6 +29,37 @@ export async function fetchArchitecture(id){
  supplyArchitecture(id,zipped?await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():raw);
 }
 
+function architectureBatches(reader,id){
+ const groups=reader.getUint32(0,true);
+ // Combine nearby 24 m export tiles on the same floor before allocating GPU
+ // buffers. Keep ground paving (survives collapse) and each bus target separate.
+ const cells=new Map(),batches=[];
+ let offset=4;
+ for(let j=0;j<groups;j++){
+   const header=reader.getUint32(offset,true),target=header>>>23;
+   const n=header&0x7fffff,len=reader.getUint32(offset+4,true);offset+=8;
+   const part={offset,n,len};
+   offset+=n*12+len*4;
+   if(target){batches.push({target,n,len,parts:[part]});continue;}
+   // Positions are packed at 200 units/m. The exporter keys each tile by
+   // the first triangle's first vertex. Limit BVH build work per batch.
+   const x=Math.floor(reader.getInt16(part.offset,true)/9600);
+   const z=Math.floor(reader.getInt16(part.offset+4,true)/9600);
+   const floor=id==='womb'?Math.floor((reader.getInt16(part.offset+2,true)+10)/840):0;
+   // Match the .35 m cutoff used by createBuildingCollapse.
+   let ground=true;
+   for(let v=0;v<n;v++)if(reader.getInt16(part.offset+12*v+2,true)>70){ground=false;break;}
+   const key=[x,z,floor,ground].join(',');
+   let batch=cells.get(key);
+   if(!batch||batch.len+len>12000*3){
+     batch={target:0,n:0,len:0,parts:[]};cells.set(key,batch);batches.push(batch);
+   }
+   batch.n+=n;batch.len+=len;batch.parts.push(part);
+ }
+ if(offset!==reader.byteLength)throw Error('Unexpected mesh length '+id);
+ return batches;
+}
+
 // The Blender exporter packs coloured corners, including AO and light spill.
 // All parts of a batch share a single opaque material and one index buffer.
 function assemble(T,id,world,targets){
@@ -56,25 +87,29 @@ function assemble(T,id,world,targets){
    const joint=grid.mul(surface).mul(.24).oneMinus();
    material.outputNode=vec4(output.rgb.mul(shade).mul(joint).add(vec3(.4,.72,1).mul(edge).mul(smoothstep(.018,.27,l))),output.a);
  }
- const groups=reader.getUint32(0,true);
- let offset=4;
- for(let j=0;j<groups;j++){
-   // The exporter reserves the high nine bits for the 1-based bus target.
-   const header=reader.getUint32(offset,true),target=header>>>23;
-   const n=header&0x7fffff,len=reader.getUint32(offset+4,true);offset+=8;
+ const batches=architectureBatches(reader,id);
+ for(const [j,{n,len,target,parts}] of batches.entries()){
    const p=new Float32Array(n*3),normal=new Int8Array(n*3),color=new Float32Array(n*3);
-   for(let i=0;i<n;i++,offset+=12){
-     for(let k=0;k<3;k++){
-       p[i*3+k]=reader.getInt16(offset+k*2,true)/200;
-       normal[i*3+k]=reader.getInt8(offset+6+k);
-       color[i*3+k]=(reader.getUint8(offset+9+k)/160)**2;
+   const index=n<65535?new Uint16Array(len):new Uint32Array(len);
+   let vertex=0,cursor=0;
+   for(const part of parts){
+     let at=part.offset;
+     const start=vertex;
+     for(let i=0;i<part.n;i++,at+=12,vertex++){
+       for(let k=0;k<3;k++){
+         p[vertex*3+k]=reader.getInt16(at+k*2,true)/200;
+         normal[vertex*3+k]=reader.getInt8(at+6+k);
+         color[vertex*3+k]=(reader.getUint8(at+9+k)/160)**2;
+       }
      }
+     const source=new Uint32Array(raw,at,part.len);
+     for(let k=0;k<part.len;k++)index[cursor++]=start+source[k];
    }
    const g=new T.BufferGeometry();
    g.setAttribute('position',new T.BufferAttribute(p,3));
    g.setAttribute('normal',new T.BufferAttribute(normal,3,true));
    g.setAttribute('color',new T.BufferAttribute(color,3));
-   g.setIndex(new T.BufferAttribute(new Uint32Array(raw,offset,len),1));offset+=4*len;
+   g.setIndex(new T.BufferAttribute(index,1));
    g.computeBoundingSphere();
    const mesh=new T.Mesh(g,material);mesh.matrixAutoUpdate=false;mesh.userData.solid=true;
    if(target){
@@ -84,8 +119,7 @@ function assemble(T,id,world,targets){
    mesh.name=id+' / architecture '+j;world.add(mesh);
  }
  if(targets.some(g=>!g.nodes.length))throw Error('Missing bus target mesh '+id);
- if(offset!==raw.byteLength)throw Error('Unexpected mesh length '+id);
- return groups;
+ return batches.length;
 }
 
 export function createRebuilt(T,scene,id){

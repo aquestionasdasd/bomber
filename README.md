@@ -4,7 +4,7 @@
 
 ## 新版ステージと描画設定
 
-WOMB、TRC、橋本駅、枚方市駅は、それぞれ再設計版（REBUILD）、前回版（STUDIO）、旧版（ORIGINAL）から選べます。デスクトップ版EdgeはWebGL2＋TSLと可変解像度が標準です。[再設計版の練習リンクと制作方法](./art/rebuild/README.md)と[前回版の制作ガイド](./art/README.md)を参照してください。
+WOMB、TRC、橋本駅、枚方市駅は、それぞれ再設計版（REBUILD）、前回版（STUDIO）、旧版（ORIGINAL）から選べます。デスクトップ版ChromeとEdgeはWebGL2＋TSLと可変解像度が標準です。Chromeでは低遅延描画も要求します。WebGPU優先の高画質設定は、マップのURLに `&quality=high` を追加して選べます。[再設計版の練習リンクと描画設定](./art/rebuild/README.md)と[前回版の制作ガイド](./art/README.md)を参照してください。
 
 ## 橋本駅の基本構成
 

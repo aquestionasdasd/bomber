@@ -117,12 +117,9 @@ const keys = new Set();
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#8cbad7');
 scene.fog = new THREE.Fog('#b7d0dd', 145, 380);
-// Opt-in comparison switches for a real Edge/GPU session; the normal URL is
-// unchanged. Their effect on mouse-to-photon latency has not been measured.
-//   ?lowLatencyCanvas=1  ask for a desynchronized (compositor-bypassing) canvas
-//   ?hudVignette=0       remove the full-screen HUD gradient layer over the canvas
+// Optional diagnostics report the context actually granted by the browser.
 const renderExperiments=typeof location!=='undefined'?new URLSearchParams(location.search):{get:()=>null};
-let renderer,lowLatencyCanvas=false;
+let renderer,lowLatencyCanvas=!!graphics.lowLatency;
 try {
   let context;
   if(!graphics.renderer&&renderExperiments.get('lowLatencyCanvas')==='1'){
@@ -5120,15 +5117,18 @@ function mouseLook(event){
   const pointerLocked=document.pointerLockElement===canvas;
   // Do not mix viewport coordinates and relative deltas while lock state is changing.
   if(pointerLocked!==locked){resetMouseLook();return;}
-  const time=Number.isFinite(event.timeStamp)?event.timeStamp:performance.now();
   const previous=mouseAnchor;
-  const next={x:event.clientX,y:event.clientY,time,width:innerWidth,height:innerHeight,locked:pointerLocked,relativeMatchesX:0,relativeMatchesY:0,relativeOffsetX:0,relativeOffsetY:0};
   if(pointerLocked){
-    // Pointer capture can emit a recenter movement; discard its first sample.
-    mouseAnchor=next;
-    if(!previous||!previous.locked||previous.width!==next.width||previous.height!==next.height)return;
+    // The resize/fullscreen/lock listeners clear the anchor. Once captured,
+    // raw packets need neither a layout read nor a new object per sample.
+    if(!previous?.locked){
+      mouseAnchor={locked:true,x:event.clientX,y:event.clientY};
+      return;
+    }
     look(event.movementX,event.movementY,mouseEventSource==='pointerrawupdate');return;
   }
+  const time=Number.isFinite(event.timeStamp)?event.timeStamp:performance.now();
+  const next={x:event.clientX,y:event.clientY,time,width:innerWidth,height:innerHeight,locked:false,relativeMatchesX:0,relativeMatchesY:0,relativeOffsetX:0,relativeOffsetY:0};
   if(event.target!==canvas||!Number.isFinite(event.clientX)||!Number.isFinite(event.clientY)){resetMouseLook();return;}
   mouseAnchor=next;
   // Use viewport positions outside pointer lock, where relative browser deltas may jump.
@@ -5380,5 +5380,5 @@ $('loading-text').textContent='HASHIMOTO / 駅前アリーナ、ロード完了'
 setVisible('loading',false);requestAnimationFrame(frame);
 
 // A read-only snapshot allows reproducible smoke checks without exposing mutation hooks.
-window.hashimotoGame={snapshot:()=>({mode,exploring,round:match?.round||1,phase:match?.phase,side:match?.side,score:match?{...match.score}:null,credits:match?.credits,hp:player.hp,armor:player.armor,alive:player.alive,weapon:inventory.active,ammo:player.ammo,reserve:player.reserve,kills:totalKills,remaining:aliveCount('red'),allies:aliveCount('blue'),spike:match?{...match.spike}:null,player:{x:player.x,y:player.y,z:player.z},mapId:currentArenaKey(),buses:map.traffic?.poses(elapsed)||[],time:timeLeft,colliders:map.colliders.length,city:map.stats,renderCalls:lastDrawCalls,backend:graphics.backend,profile:graphics.economy?'fast':'high',resolutionScale:renderer.getPixelRatio?.(),fastAtlas:!!map.lightingStudy?.fast,webgl:graphics.backend!=='WebGPU'})};
+window.hashimotoGame={snapshot:()=>({mode,exploring,round:match?.round||1,phase:match?.phase,side:match?.side,score:match?{...match.score}:null,credits:match?.credits,hp:player.hp,armor:player.armor,alive:player.alive,weapon:inventory.active,ammo:player.ammo,reserve:player.reserve,kills:totalKills,remaining:aliveCount('red'),allies:aliveCount('blue'),spike:match?{...match.spike}:null,player:{x:player.x,y:player.y,z:player.z},mapId:currentArenaKey(),buses:map.traffic?.poses(elapsed)||[],time:timeLeft,colliders:map.colliders.length,city:map.stats,renderCalls:lastDrawCalls,backend:graphics.backend,profile:graphics.economy?'fast':'high',lowLatencyCanvas,resolutionScale:renderer.getPixelRatio?.(),fastAtlas:!!map.lightingStudy?.fast,webgl:graphics.backend!=='WebGPU'})};
 
