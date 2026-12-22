@@ -6,6 +6,7 @@ winding. Do not combine different floor tiles or independently destructible prop
 """
 from pathlib import Path
 from struct import Struct, pack, unpack_from
+from collections import Counter
 import argparse
 import gzip
 
@@ -18,6 +19,21 @@ def cross(a, b, c):
     return y*w-z*v, z*u-x*w, x*v-y*u
 
 
+def boundary(faces):
+    """Cancel opposite directed edges, retaining split vertices at every seam."""
+    edges = Counter()
+    for tri in faces:
+        if tri is None:
+            continue
+        a,b,c = tri
+        for u,v in ((a,b),(b,c),(c,a)):
+            if u<v:
+                edges[u,v]+=1
+            else:
+                edges[v,u]-=1
+    return {edge:n for edge,n in edges.items() if n}
+
+
 def compact(vertices, indices):
     points = [VERTEX.unpack(v) for v in vertices]
     faces = []
@@ -25,25 +41,25 @@ def compact(vertices, indices):
     # Track the original colour range of each replaced patch. Successive
     # collapses may never turn a gradual baked-light gradient into one face.
     shades = {}
-    seen = set()
     for t in indices:
-        a,b,c = t
-        if not any(cross(points[a], points[b], points[c])):
+        # Distinct collinear positions can cover a subpixel seam after
+        # projection and rasterizer rounding. Only coincident positions
+        # project identically. Preserve winding and face multiplicity.
+        if len({points[i][:3] for i in t})<3:
             continue
-        key = tuple(sorted(t))
-        if key in seen:
-            continue
-        seen.add(key)
         for i in t:
             incident[i].add(len(faces))
         faces.append(t)
 
+    original_boundary = boundary(faces)
+
     def reduce_fan(i):
         shared = incident[i]
-        if len(shared)<2:
+        if len(shared)<3:
             return False
         center = points[i]
-        # Directed opposite edges must form one simple chain or cycle.
+        # Only remove interior vertices. Even collinear boundary segments
+        # can round differently from the adjacent tile during rasterization.
         ring = {}
         prev = set()
         for f in shared:
@@ -54,20 +70,9 @@ def compact(vertices, indices):
                 return False
             ring[a]=(b,f)
             prev.add(b)
-        starts = ring.keys()-prev
-        if len(starts)>1:
+        if ring.keys()!=prev:
             return False
-        ends = prev-ring.keys()
-        start = next(iter(starts)) if starts else min(ring)
-        if starts:
-            end = next(iter(ends))
-            x,y = points[start],points[end]
-            if sum(x[k]!=y[k] for k in range(3))!=1:
-                return False
-            if any(cross(x,center,y)) or not all(min(x[k],y[k]) <= center[k] <= max(x[k],y[k]) for k in range(3)):
-                return False
-        elif len(ring)<3:
-            return False
+        start = min(ring)
         order = []
         at=start
         for _ in ring:
@@ -76,7 +81,7 @@ def compact(vertices, indices):
             order.append(at)
             at=ring[at][0]
         if at!=start:
-            order.append(at)
+            return False
         # An axis-aligned plane has exactly the same depth after decoding
         # to float32. Keep slopes and creases. Limit the linear interpolation
         # error to two levels of the original 8-bit baked channel.
@@ -96,7 +101,7 @@ def compact(vertices, indices):
         for a,(b,f) in ring.items():
             if cross(center,points[a],points[b])[axis]*orient<=0:
                 return False
-        for target in ([start,at] if starts else order):
+        for target in order:
             if not all(cross(points[target],points[a],points[b])[axis]*orient>0
                        for a,(b,f) in ring.items() if target!=a and target!=b):
                 continue
@@ -114,8 +119,10 @@ def compact(vertices, indices):
         return False
 
     # Repeat to a fixed point. Unchanged indices retain the exporter order.
-    while sum(reduce_fan(i) for i in range(len(points)) if len(incident[i])>=2):
+    while sum(reduce_fan(i) for i in range(len(points)) if len(incident[i])>=3):
         pass
+    if boundary(faces)!=original_boundary:
+        raise ValueError('Architecture simplification changed a tile boundary')
     remap={}
     for i,uses in enumerate(incident):
         if uses:

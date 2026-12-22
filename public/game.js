@@ -5495,20 +5495,24 @@ function frame(now){
   }
 }
 let preparingMenu=!!initialPrograms;
-function enterMenu(){
-  preparingMenu=false;
-  setVisible('loading-continue',false);
-  // A guest may already be waiting for the first snapshot after skipping.
-  if(mode==='menu')setVisible('loading',false);
-}
 if(preparingMenu){
+  const skip=$('loading-continue');
+  function finishPreparation(){
+    if(!preparingMenu)return;
+    preparingMenu=false;
+    clearTimeout(menuTimeout);
+    skip?.removeEventListener?.('click',finishPreparation);
+    setVisible('loading-continue',false);
+    // A guest can already be waiting for the first snapshot.
+    if(mode==='menu')setVisible('loading',false);
+  }
   $('loading-text').textContent='ステージ・武器・スキルの描画を準備しています…';
   setVisible('loading-continue',true);
-  $('loading-continue')?.addEventListener('click',enterMenu,{once:true});
   // Optional first-load work only. Never hold a round or join for the GPU.
-  const timeout=setTimeout(enterMenu,4500);
-  initialPrograms.finally(()=>{clearTimeout(timeout);if(preparingMenu)enterMenu();});
-}else enterMenu();
+  const menuTimeout=setTimeout(finishPreparation,4500);
+  skip?.addEventListener('click',finishPreparation);
+  initialPrograms.then(finishPreparation,finishPreparation);
+}else setVisible('loading',false);
 
 // A read-only snapshot allows reproducible smoke checks without exposing mutation hooks.
 window.hashimotoGame={snapshot:()=>({mode,exploring,round:match?.round||1,phase:match?.phase,side:match?.side,score:match?{...match.score}:null,credits:match?.credits,hp:player.hp,armor:player.armor,alive:player.alive,weapon:inventory.active,ammo:player.ammo,reserve:player.reserve,kills:totalKills,remaining:aliveCount('red'),allies:aliveCount('blue'),spike:match?{...match.spike}:null,player:{x:player.x,y:player.y,z:player.z},mapId:currentArenaKey(),buses:map.traffic?.poses(elapsed)||[],time:timeLeft,colliders:map.colliders.length,city:map.stats,renderCalls:lastDrawCalls,backend:graphics.backend,profile:graphics.economy?'fast':'high',lowLatencyCanvas,resolutionScale:renderer.getPixelRatio?.(),fastAtlas:!!map.lightingStudy?.fast,webgl:graphics.backend!=='WebGPU'})};
