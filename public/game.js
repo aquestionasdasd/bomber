@@ -1,3 +1,4 @@
+import { createFrameProbe } from './frame-probe.js';
 import { occlusionWalls, drawMatch } from './stage-visibility.js';
 import { accelerateStage } from './stage-raycast.js';
 import { graphics, finishStation, createResolutionBudget } from './graphics.js';
@@ -804,6 +805,7 @@ function applyNetDetonation(packet){
   if(!d||typeof d.id!=='string'||!d.id.length||d.id.length>96||d.round!==match.round||![d.startedAt,d.x,d.z].every(Number.isFinite)||!Number.isSafeInteger(d.seed)||d.seed<0||d.seed>4294967295||d.startedAt<0||d.startedAt>elapsed+.05||d.x<activeArenaBounds().minX||d.x>activeArenaBounds().maxX||d.z<activeArenaBounds().minZ||d.z>activeArenaBounds().maxZ)return;
   startDetonation(d);
 }
+function drawMainView(){drawMatch(renderer,scene,camera,map,bots);}
 function renderWithDetonation(dt=0){
   renderOrdinarySkills();updateOnnaraReveal();
   if(takeoverState){if(mode==='result'&&!netHostPaused)takeoverClock+=dt;takeoverClock=Math.max(takeoverClock,elapsed);}
@@ -842,7 +844,7 @@ function renderWithDetonation(dt=0){
     menuShadowWorld=map.world;
     if(idle)lastShadowTime=-1;
     daylightSky.visible=!map.indoor&&scene.fog.far>=145;
-    drawMatch(renderer,scene,camera,map,bots);
+    drawMainView();
     lastDrawCalls=renderer.info?.render?.drawCalls??renderer.info?.render?.calls??0;
     renderOnnaraOrb();
   }finally{camera.position.copy(renderCameraPosition);camera.rotation.copy(renderCameraRotation);renderer.toneMappingExposure=exposure;}
@@ -5377,8 +5379,38 @@ function frame(now){
   }
 }
 $('loading-text').textContent='HASHIMOTO / 駅前アリーナ、ロード完了';
-setVisible('loading',false);requestAnimationFrame(frame);
+setVisible('loading',false);
 
 // A read-only snapshot allows reproducible smoke checks without exposing mutation hooks.
 window.hashimotoGame={snapshot:()=>({mode,exploring,round:match?.round||1,phase:match?.phase,side:match?.side,score:match?{...match.score}:null,credits:match?.credits,hp:player.hp,armor:player.armor,alive:player.alive,weapon:inventory.active,ammo:player.ammo,reserve:player.reserve,kills:totalKills,remaining:aliveCount('red'),allies:aliveCount('blue'),spike:match?{...match.spike}:null,player:{x:player.x,y:player.y,z:player.z},mapId:currentArenaKey(),buses:map.traffic?.poses(elapsed)||[],time:timeLeft,colliders:map.colliders.length,city:map.stats,renderCalls:lastDrawCalls,backend:graphics.backend,profile:graphics.economy?'fast':'high',lowLatencyCanvas,resolutionScale:renderer.getPixelRatio?.(),fastAtlas:!!map.lightingStudy?.fast,webgl:graphics.backend!=='WebGPU'})};
 
+// Instrument only opted-in sessions. The normal frame, input and BOT paths
+// keep their original functions, including the normal raw event fast path.
+if(renderExperiments.get('frameProbe')==='1'){
+  const probe=createFrameProbe(renderer.backend?renderer.backend.gl:renderer.getContext?.());
+  const runFrame=frame,draw=drawMainView,stepBots=updateBots,observe=observeMouseLook,navFor=arenaNavigation;
+  probe.watchNavigation(navigation);
+  arenaNavigation=(arena,bounds)=>probe.watchNavigation(navFor(arena,bounds));
+  updateBots=function(dt){
+    const start=performance.now();
+    try{return stepBots(dt);}
+    finally{probe.botStep(performance.now()-start);}
+  };
+  observeMouseLook=function(event){
+    const yaw=player.yaw,pitch=player.pitch;
+    observe(event);
+    if(player.yaw!==yaw||player.pitch!==pitch)probe.input(event.timeStamp);
+  };
+  drawMainView=function(){
+    probe.beginDraw(match,!netHostPaused&&(mode==='play'||mode==='map'||mode==='score'||mode==='shop'));
+    try{draw();}
+    finally{probe.endDraw();}
+  };
+  frame=function(now){
+    probe.beginFrame(now);
+    try{runFrame(now);}
+    finally{probe.endFrame(lastDrawCalls);}
+  };
+  Object.defineProperty(window.hashimotoGame,'probe',{value:probe.read});
+}
+requestAnimationFrame(frame);
