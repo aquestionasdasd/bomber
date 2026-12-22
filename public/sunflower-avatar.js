@@ -1,5 +1,6 @@
 // The summer avatar is a separate visible skin. The tactical rig remains the
 // authoritative hit proxy, including its unchanged head and weapon attachments.
+import {avatarPixels} from './avatar-surfaces.js';
 const caches = new WeakMap();
 
 function acquireAssets(THREE) {
@@ -16,8 +17,7 @@ function acquireAssets(THREE) {
     finish('seed','#79513a',.92);finish('leaf','#71895a',.9);finish('shoe','#d5c5b3',.85);
     finish('teamBlue','#529aa4',.7);finish('teamRed','#b76e6a',.7);
     const texture = (name,size,paint) => {
-      const data=new Uint8Array(size*size*4);
-      for(let y=0;y<size;y++)for(let x=0;x<size;x++)paint(data,(y*size+x)*4,x,y,size);
+      const data=avatarPixels('Sunflower surface / '+name,size,paint);
       const t=new THREE.DataTexture(data,size,size);t.name=`Sunflower surface / ${name}`;
       t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;
       t.generateMipmaps=true;t.anisotropy=8;t.needsUpdate=true;textures.add(t);return t;

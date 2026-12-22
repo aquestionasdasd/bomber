@@ -111,6 +111,9 @@ strong,b,kbd{font-variant-numeric:tabular-nums}.scene-grain{display:none}
 #shop-overlay .ability-buy-card{min-height:176px!important;display:block}#shop-overlay .ability-buy-description{display:block!important;font-size:12px!important;line-height:1.7!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;max-height:none!important}#shop-overlay .ability-buy-stock{font-size:12px!important}#shop-overlay .ability-buy-card .buy-name{display:block}
 #shop-overlay .shop-columns{grid-template-columns:repeat(5,minmax(0,1fr));align-items:start}#shop-overlay .ability-shop{grid-column:1/-1}
 #shop-overlay .shop-rule,#shop-overlay .shop-controls{font-size:12px!important;line-height:1.7!important}
+html[data-economy="true"] #shop-overlay{background:#0b1922;backdrop-filter:none}
+.loading-screen .loading-continue{position:relative;margin-top:16px;background:#132c36;border:1px solid #75bcad;color:#e5faf5;padding:9px 16px;font-size:13px;cursor:pointer}
+.loading-screen .loading-continue:hover,.loading-screen .loading-continue:focus-visible{color:#09272c;background:#97e8ce}
 .scoreboard-panel>header h2{font-size:28px}
 @media(max-width:800px){#shop-overlay .shop-columns{grid-template-columns:repeat(3,minmax(0,1fr))}#shop-overlay .buy-card{min-height:115px!important}#shop-overlay .buy-name{font-size:13px!important}}
 @media(max-width:600px){#shop-overlay .shop-columns{grid-template-columns:repeat(2,minmax(0,1fr))}#shop-overlay .buy-card{min-height:122px!important}#shop-overlay .ability-shop{display:block}}

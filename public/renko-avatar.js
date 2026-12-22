@@ -1,5 +1,6 @@
 // Owner's right-hand reference: yellow bob, cat ears, spiral eyes and a blue
 // padded jacket. Abilities live in the gameplay modules; this rig is cosmetic.
+import {avatarPixels} from './avatar-surfaces.js';
 const caches = new WeakMap();
 
 function acquireAssets(T) {
@@ -18,8 +19,7 @@ function acquireAssets(T) {
       material.name = `Renko finish / ${id}`; materials.set(id, material);
     }
     function texture(name, size, paint) {
-      const data = new Uint8Array(size * size * 4);
-      for (let y=0; y<size; y++) for (let x=0; x<size; x++) paint(data, (y*size+x)*4, x, y, size);
+      const data=avatarPixels('Renko surface / '+name,size,paint);
       const value = new T.DataTexture(data,size,size); value.name = `Renko surface / ${name}`;
       value.colorSpace=T.SRGBColorSpace; value.magFilter=T.LinearFilter; value.minFilter=T.LinearMipmapLinearFilter;
       value.generateMipmaps=true; value.anisotropy=4; value.needsUpdate=true; textures.add(value); return value;

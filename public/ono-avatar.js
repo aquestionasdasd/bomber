@@ -1,5 +1,6 @@
 // A dressed doll-like visible skin. Gameplay continues to use the unmodified
 // tactical rig and hit proxies; cosmetic hair, face and clothing never raycast.
+import {avatarPixels} from './avatar-surfaces.js';
 const caches=new WeakMap();
 
 function acquireAssets(THREE){
@@ -10,7 +11,10 @@ function acquireAssets(THREE){
     finish('skin','#f2cfbc',.86);finish('hair','#b6a2cc',.53);finish('hair sheen','#d7c5e5',.54);
     finish('white cloth','#f5f2ed',.94);finish('plaid','#ffffff',.9);finish('shoe','#343745',.75);finish('sole','#262d34',.94);
     finish('team blue','#69aeb8',.74);finish('team red','#c47d75',.74);
-    const texture=(name,size,paint)=>{const data=new Uint8Array(size*size*4);for(let y=0;y<size;y++)for(let x=0;x<size;x++)paint(data,(y*size+x)*4,x,y,size);const t=new THREE.DataTexture(data,size,size);t.name=`Ono surface / ${name}`;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=8;t.needsUpdate=true;textures.add(t);return t;};
+    const texture=(name,size,paint)=>{
+      const data=avatarPixels('Ono surface / '+name,size,paint);
+      const t=new THREE.DataTexture(data,size,size);t.name=`Ono surface / ${name}`;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=8;t.needsUpdate=true;textures.add(t);return t;
+    };
     const twill=texture('fine white cotton',128,(d,i,x,y)=>{const v=234+((x*17+y*31+x*y*3)%11)-5+((x%4<2)!==(y%4<2)?2:-2);d[i]=d[i+1]=d[i+2]=v;d[i+3]=255;});twill.wrapS=twill.wrapT=THREE.RepeatWrapping;twill.repeat.set(3,3);materials.get('white cloth').bumpMap=twill;materials.get('white cloth').bumpScale=.0004;
     const plaid=texture('navy red green fine white tartan',256,(d,i,x,y)=>{
       const u=x%64,v=y%64,c=[25,35,51];

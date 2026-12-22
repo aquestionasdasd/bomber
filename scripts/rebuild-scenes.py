@@ -1,11 +1,12 @@
 # Blender 4.2+ background job. Each semantic layer remains editable in the .blend.
-import bpy, json, sys, struct, gzip, math
+import bpy, json, sys, struct, gzip, math, runpy
 from pathlib import Path
 from math import sin,cos,sqrt,pi,hypot,ceil,exp
 from mathutils.bvhtree import BVHTree
 from collections import defaultdict
 from functools import lru_cache
 ROOT=Path(__file__).resolve().parents[1]
+optimize_architecture=runpy.run_path(str(ROOT/'scripts'/'optimize-architecture.py'))['optimize']
 PALETTE=dict(walnut='572b35',ink='24203b',midnight='2b254a',plum='5f254c',slate='435062',market='ced1cb',
              bronze='91634b',rust='b74424',teal='087988',green='137961',gold='d5a054',steel='38465b',metal='425563',
              oak='c1834d',stone='bac1be',cream='d5c5af',tile='8aafb4',white='fff8e9',cyan='16e7ff',amber='ffa62c',pink='ff278f')
@@ -1531,9 +1532,11 @@ def export():
         blob.extend(struct.pack('<II',(target<<23)|len(buf),len(out)))
         blob.extend(b''.join(buf))
         blob.extend(struct.pack('<%dI'%len(out),*out))
+    # Simplify once, after quantization and light baking, per original tile.
+    blob,before,after=optimize_architecture(blob)
     data=gzip.compress(blob,compresslevel=5,mtime=0)
     (ROOT/'public'/'architecture'/(name+'.bin')).write_bytes(data)
-    print(name,len(groups),'batches',sum(len(out) for buf,out in groups.values())//3,'triangles',len(data),'bytes',flush=True)
+    print(name,len(groups),'batches',before,'->',after,'triangles',len(data),'bytes',flush=True)
 
 job,*names=sys.argv[sys.argv.index('--')+1:]
 if job=='export':

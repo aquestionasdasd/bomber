@@ -2,6 +2,8 @@ import * as T from './vendor/three.module.js';
 import { aimContext, graphics, renderProfile } from './graphics.js';
 
 import { fetchArchitecture } from './architecture.js';
+import { loadAvatarSurfaces } from './avatar-surfaces.js';
+void loadAvatarSurfaces();
 const buildings = Promise.all(['womb','trc','hashimoto','hirakata'].map(fetchArchitecture));
 import atlases from './studio/atlases.js';
 graphics.atlases=atlases;
@@ -9,6 +11,7 @@ graphics.atlases=atlases;
 const params=new URLSearchParams(location.search);
 const profile=renderProfile(navigator.userAgent,params);
 graphics.economy=profile.economy;
+if(graphics.economy)document.documentElement.dataset.economy='true';
 const canvas=document.getElementById('game');
 if(profile.backend!=='classic'){
   try {

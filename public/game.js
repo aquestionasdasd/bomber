@@ -139,8 +139,9 @@ try {
   $('error').textContent = '3D表示を開始できませんでした。WebGL対応のChrome / Edgeで開いてください。';
   throw error;
 }
-const resolutionBudget=graphics.economy?createResolutionBudget(dpr=>renderer.setPixelRatio(dpr)):null;
-renderer.setPixelRatio(Math.min(devicePixelRatio,graphics.economy?1:1.7));
+const fixed720=renderExperiments.get('resolution')==='720p';
+const resolutionBudget=graphics.economy&&!fixed720?createResolutionBudget(dpr=>renderer.setPixelRatio(dpr)):null;
+renderer.setPixelRatio(fixed720?1:Math.min(devicePixelRatio,graphics.economy?1:1.7));
 if(renderExperiments.get('hudVignette')==='0'&&typeof document!=='undefined')document.documentElement?.classList?.add('no-hud-vignette');
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -847,9 +848,16 @@ function renderWithDetonation(dt=0){
     menuShadowWorld=map.world;
     if(idle)lastShadowTime=-1;
     daylightSky.visible=!map.indoor&&scene.fog.far>=145;
-    drawMainView();
-    lastDrawCalls=renderer.info?.render?.drawCalls??renderer.info?.render?.calls??0;
-    renderOnnaraOrb();
+    // The economy shop covers the canvas with an opaque full-screen panel.
+    // Keep the game clock, networking, HUD and asynchronous compilation
+    // running. Resume both views immediately on the first uncovered frame.
+    if(graphics.economy&&mode==='shop'&&match?.phase==='buy'&&!$('shop-overlay').hidden){
+      lastDrawCalls=0;
+    }else{
+      drawMainView();
+      lastDrawCalls=renderer.info?.render?.drawCalls??renderer.info?.render?.calls??0;
+      renderOnnaraOrb();
+    }
   }finally{camera.position.copy(renderCameraPosition);camera.rotation.copy(renderCameraRotation);renderer.toneMappingExposure=exposure;}
 }
 function skillImpact(target,source,character,kind='hit'){
@@ -1337,7 +1345,7 @@ effectProgramAnchors.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints
 // The viewmodel already owns every first-person weapon. Keep a single
 // representative of the ground model's surfaces, halo and outline as well.
 const shaderWarmup=renderer.isWebGPURenderer?createShaderWarmup({
-  renderer,scene,camera,anchors:effectProgramAnchors,
+  renderer,scene,camera,anchors:effectProgramAnchors,bots:botsGroup,
   onError:error=>console.warn('Pipeline warmup',error)
 }):null;
 if(shaderWarmup){
@@ -1345,6 +1353,11 @@ if(shaderWarmup){
   // actually happens. The anchors keep their shared programs alive between uses.
   effectProgramAnchors.add(createDroppedEquipment(THREE,{weapon:'vandal'}).group,
     createNopeBottleModel(THREE).group,createNopeFaceModel(THREE).group);
+  // Prepare the common character and outline programs while loading the
+  // arena. This detached model never joins the roster or the raycast list.
+  const example=createAgentModel(THREE,{character:'nope'});
+  example.update(0,{weapon:'classic',character:'nope',enemyRim:true,alive:true});
+  effectProgramAnchors.add(example.group);
   window.addEventListener('pagehide',event=>{if(!event.persisted)shaderWarmup.dispose();});
 }
 const warmedDrops=new Set();
@@ -1399,7 +1412,7 @@ function spawnRound(reset=false) {
   player.dash=1;player.scan=1;scanTime=0;roundWait=0;shotSequence=0;lastShot=-10;
   stepClock=0;
   targetSite=null;
-  updateBots.tactics||=createBotTactics({sites:map.sites,navigation,collision:map.collision,lanes:map.lanes,attackSpawn:map.teamSpawns.attack[0],defendSpawn:map.teamSpawns.defend[0],seed:updateBots.matchSeed||0,spreadRoutes:map.id==='trc'});
+  updateBots.tactics||=newBotTactics();
   updateBots.tactics.reset(match.round);
   for(const record of roster){
     if(record.id==='player')continue;
@@ -3552,20 +3565,56 @@ function agentEquipment(bot){const weapon=bot.remoteId?bot.netWeapon:bot.netTarg
 // Layered maps (Hirakata) resolve their first spawn-to-site routes during the
 // buy phase, a few frames apart, instead of all CPUs paying for them in the
 // first live frame. Only navigation caches are filled; no actor state changes.
+function openingMoves(){
+  // Run the opening assignment on a disposable planner once its fixed
+  // distances are cached. Never seed live intel, roles or the match clock.
+  const preview=newBotTactics();
+  preview.reset(match.round);
+  const actors=[player,...bots];
+  const {roles}=preview.update({actors,attackerTeam:match.attackerTeam,defenderTeam:match.defenderTeam,
+    spike:match.spike,now:0,remaining:match.roundTime});
+  const moves=[];
+  for(const actor of bots){
+    const goal=roles.get(actor.id)?.goal;
+    if(goal)moves.push([actor,goal,!!map.gates]);
+  }
+  return moves;
+}
 function prewarmBotRoutes(){
   const state=prewarmBotRoutes.state;
-  if(!state||state.navigation!==navigation||state.round!==match.round||state.map!==map){
+  if(!state||state.navigation!==navigation||state.round!==match.round||state.map!==map||state.match!==match){
     const goals=map.sites.flatMap(site=>(site.plantPositions?.length?site.plantPositions:[site]).map(p=>({x:p.x,z:p.z,y:p.y??site.y??0})));
     const starts=[...(map.teamSpawns?.attack||[]),...(map.teamSpawns?.defend||[])];
-    const opening=map.id==='trc'?[
+    const opening=map.id==='trc'||map.rebuilt?[
       ...(map.teamSpawns.defend||[]).flatMap(a=>map.sites.map(b=>[a,b])),
       ...(match.spike.status==='dropped'?(map.teamSpawns.attack||[]).map(a=>[a,{x:match.spike.x,y:match.spike.y||0,z:match.spike.z}]):[])
     ]:[];
-    prewarmBotRoutes.state={navigation,round:match.round,map,tick:0,queue:opening.concat(starts.flatMap(a=>goals.map(b=>[a,b])))};
+    if(map.rebuilt&&match.spike.status==='dropped'){
+      opening.push(null);
+      // The first pickup also ranks detours from each lane to each site.
+      // These endpoints never move. Prime them before the speculative plant
+      // routes, and skip defender -> plant combinations that aren't scored.
+      const lanes=map.lanes.map(l=>l.points[Math.floor(l.points.length/2)]).filter(Boolean);
+      for(const a of lanes)for(const b of map.sites)opening.push([a,b]);
+      for(const b of [...goals,...lanes])opening.push([match.spike,b]);
+    }
+    prewarmBotRoutes.state={navigation,round:match.round,map,match,tick:0,
+      queue:map.rebuilt?opening:opening.concat(starts.flatMap(a=>goals.map(b=>[a,b])))};
     return;
   }
-  if(!state.queue.length||++state.tick%3)return;
-  const [a,b]=state.queue.shift();navigation.path(a.x,a.z,b.x,b.z,a.y||0,b.y||0);
+  if(!state.queue.length)return;
+  // A long frame runs several simulation steps. Never drain multiple jobs
+  // in that frame, particularly while GPU programs are still being compiled.
+  if(map.rebuilt){
+    if(state.frame===previous)return;
+    state.frame=previous;
+  }else if(++state.tick%3)return;
+  const job=state.queue.shift();
+  if(!job){
+    if(match.spike.status==='dropped')state.queue.unshift(...openingMoves());
+    return;
+  }
+  const [a,b,gates]=job;navigation.path(a.x,a.z,b.x,b.z,a.y||0,b.y||0,gates);
 }
 function updateBots(dt){
   const cfg=levels.hard;
@@ -3576,7 +3625,7 @@ function updateBots(dt){
   const robotUnits=robotArmy.units();
   const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
   const spike=match?.spike;
-  const tactics=updateBots.tactics||=createBotTactics({sites:map.sites,navigation,collision:map.collision,lanes:map.lanes,attackSpawn:map.teamSpawns.attack[0],defendSpawn:map.teamSpawns.defend[0],seed:updateBots.matchSeed||0,spreadRoutes:map.id==='trc'});
+  const tactics=updateBots.tactics||=newBotTactics();
   if(updateBots.shotgunNavigation!==navigation){updateBots.shotgunNavigation=navigation;updateBots.shotguns=createShotgunTactics({navigation,collision:map.collision});}
   let plan=null;
   // Share only sightings. A remembered enemy position never updates through a wall or smoke.
@@ -3606,6 +3655,7 @@ function updateBots(dt){
       }
     }
     plan=tactics.update({actors,attackerTeam:match.attackerTeam,defenderTeam:match.defenderTeam,spike,now:elapsed,remaining:match.roundTime});
+    if(map.rebuilt&&spike.status==='dropped'&&match.roundTime>25)tactics.primePickup(plan,actors,spike,elapsed,previous);
     targetSite=plan.siteId;
   }
   // Deliberation receives allied equipment and frozen team observations only.
@@ -3682,7 +3732,19 @@ function updateBots(dt){
     bot.pathTime=(bot.pathTime||0)-dt;
     if(bot.pathTime<=0||!bot.path?.length||!bot.goal||distance(bot.goal,safe)>2||
        (layeredMovement()&&Math.abs((bot.goal.y||0)-(safe.y||0))>1)||bot.pathIntent!==intent){
-      bot.path=intent==='bus-escape'?[safe]:navigation.path(bot.x,bot.z,safe.x,safe.z,bot.y||0,safe.y||0,!!map.gates);bot.pathTime=.8+Math.random()*.15;bot.goal=safe;bot.pathIntent=intent;
+      const investigate=map.rebuilt&&map.id==='womb'&&(intent==='heard'||intent==='search')&&
+        Math.abs((bot.y||0)-(safe.y||0))>1;
+      if(investigate&&!tactics.investigations.claim(bot,previous)){
+        // Continue an existing ordinary walking leg. Do not take a portal,
+        // drop or ladder for an old objective, or consume its destination.
+        const next=bot.path?.[0];
+        if(!next||next.gate||next.ladder||next.drop||bot.path.length===1||
+           Math.hypot(bot.x-next.x,bot.z-next.z,(bot.y||0)-(next.y||0))<.06)return false;
+        bot.pathTime=0;
+      }else{
+        bot.path=intent==='bus-escape'?[safe]:navigation.path(bot.x,bot.z,safe.x,safe.z,bot.y||0,safe.y||0,!!map.gates);
+        bot.pathTime=.8+Math.random()*.15;bot.goal=safe;bot.pathIntent=intent;
+      }
     }
     while(bot.path.length&&Math.hypot(bot.x-bot.path[0].x,bot.z-bot.path[0].z,layeredMovement()?(bot.y||0)-(bot.path[0].y||0):0)<(intent==='bus-escape'||bot.path[0].recoverOrigin ? .04 : map.rebuilt ? .06 : .22))bot.path.shift();
     const point=bot.path[0];if(!point)return false;
@@ -4302,6 +4364,11 @@ function grassBodyContact(a,b){
   }
   const normal=grassWorld(p,x/distance,z/distance),sign=p.id===a.id?1:-1;
   return {x:(normal.x-p.x)*sign,z:(normal.z-p.z)*sign,depth,owner:p.id};
+}
+function newBotTactics(){
+  return createBotTactics({sites:map.sites,navigation,collision:map.collision,lanes:map.lanes,
+    attackSpawn:map.teamSpawns.attack[0],defendSpawn:map.teamSpawns.defend[0],
+    seed:updateBots.matchSeed||0,spreadRoutes:map.id==='trc'||!!map.rebuilt});
 }
 function separateBots(dt){
   if(match?.phase!=='live')return;
@@ -5215,7 +5282,18 @@ function mouseLook(event){
   const dy=axisDelta(next.y-previous.y,event.movementY,'relativeMatchesY');
   look(dx,dy);
 }
-function resize(){resetMouseLook();resolutionBudget?.resize(innerWidth,innerHeight,devicePixelRatio);renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+function resize(){
+  resetMouseLook();
+  if(fixed720){
+    // Keep the CSS canvas, HUD, pointer coordinates and camera at window
+    // aspect. Only the 3D drawing buffer is fixed (including on HiDPI).
+    renderer.setSize(1280,720,false);
+  }else{
+    resolutionBudget?.resize(innerWidth,innerHeight,devicePixelRatio);
+    renderer.setSize(innerWidth,innerHeight);
+  }
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+}
 window.addEventListener('resize',resize);resize();
 document.addEventListener('fullscreenchange',()=>{resetMouseLook();keyboardProtection.synchronize();});
 document.addEventListener('pointerlockchange',()=>{
@@ -5340,7 +5418,7 @@ function updateSensitivityLabel(){if($('sensitivity-value'))$('sensitivity-value
 if($('map-select'))$('map-select').addEventListener('change',e=>{if(mode!=='menu'||onlinePlaying)return;selectArena(e.target.value);updateFormatSummary();saveSettings();});
 const launchParams=renderExperiments;
 configureStageLighting();updateMapLabels();trackArenaMaterials(map);
-shaderWarmup?.request('initial');
+const initialPrograms=shaderWarmup?.request('initial');
 if(launchParams.get('practice')==='1'&&$('match-format')){$('match-format').value='explore';updateFormatSummary();}
 if($('sensitivity')){$('sensitivity').value=sensitivity;$('sensitivity').addEventListener('input',e=>{const value=Number(e.target.value);if(Number.isFinite(value))sensitivity=clamp(value,.05,1.5);updateSensitivityLabel();saveSettings();});updateSensitivityLabel();}
 if($('volume')){$('volume').value=volume;$('volume').addEventListener('input',e=>{volume=Number(e.target.value);syncVictoryMusic();saveSettings();});}
@@ -5389,7 +5467,8 @@ function frame(now){
   const frameStart=frameDiagnostics?performance.now():0;
   const frameInterval=frameDiagnostics?Math.max(0,now-previous):0;
   requestAnimationFrame(frame);
-  if(resolutionBudget&&mode==='menu'&&!onlinePlaying&&!online&&now-previous<32)return;
+  if(preparingMenu&&mode==='menu'&&!online&&!onlinePlaying){previous=now;return;}
+  if(graphics.economy&&mode==='menu'&&!onlinePlaying&&!online&&now-previous<32)return;
   const dt=Math.min(Math.max(0,(now-previous)/1000),.25);previous=now;
   if(mode==='menu'){
     menuT+=dt;const overview=map.menuCamera||{position:[-15,9,-86],target:[30,8,-20]};camera.position.set(overview.position[0]+Math.sin(menuT*.09)*1.2,overview.position[1],overview.position[2]);camera.lookAt(...overview.target);
@@ -5415,8 +5494,21 @@ function frame(now){
     }
   }
 }
-$('loading-text').textContent='HASHIMOTO / 駅前アリーナ、ロード完了';
-setVisible('loading',false);
+let preparingMenu=!!initialPrograms;
+function enterMenu(){
+  preparingMenu=false;
+  setVisible('loading-continue',false);
+  // A guest may already be waiting for the first snapshot after skipping.
+  if(mode==='menu')setVisible('loading',false);
+}
+if(preparingMenu){
+  $('loading-text').textContent='ステージ・武器・スキルの描画を準備しています…';
+  setVisible('loading-continue',true);
+  $('loading-continue')?.addEventListener('click',enterMenu,{once:true});
+  // Optional first-load work only. Never hold a round or join for the GPU.
+  const timeout=setTimeout(enterMenu,4500);
+  initialPrograms.finally(()=>{clearTimeout(timeout);if(preparingMenu)enterMenu();});
+}else enterMenu();
 
 // A read-only snapshot allows reproducible smoke checks without exposing mutation hooks.
 window.hashimotoGame={snapshot:()=>({mode,exploring,round:match?.round||1,phase:match?.phase,side:match?.side,score:match?{...match.score}:null,credits:match?.credits,hp:player.hp,armor:player.armor,alive:player.alive,weapon:inventory.active,ammo:player.ammo,reserve:player.reserve,kills:totalKills,remaining:aliveCount('red'),allies:aliveCount('blue'),spike:match?{...match.spike}:null,player:{x:player.x,y:player.y,z:player.z},mapId:currentArenaKey(),buses:map.traffic?.poses(elapsed)||[],time:timeLeft,colliders:map.colliders.length,city:map.stats,renderCalls:lastDrawCalls,backend:graphics.backend,profile:graphics.economy?'fast':'high',lowLatencyCanvas,resolutionScale:renderer.getPixelRatio?.(),fastAtlas:!!map.lightingStudy?.fast,webgl:graphics.backend!=='WebGPU'})};

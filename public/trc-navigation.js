@@ -15,6 +15,33 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
  const key=(x,z)=>`${x},${z}`;
  const left=Math.floor(bounds.minX),top=Math.floor(bounds.minZ),width=Math.ceil(bounds.maxX)-left,depth=Math.ceil(bounds.maxZ)-top;
  const groundCells=map.hasGroundCell?new Uint8Array(width*depth):null;
+ // REBUILD uses large, level rectangular panels, also above and below
+ // ground. Only skip a sample if the *entire* cell has the requested
+ // support and there is room to stand throughout it, including the
+ // actor radius. Seams, polygon edges and slopes keep the exact sampler.
+ const flatFloors=new Map();
+ if(map.rebuilt)for(const c of solids){
+  if(c.kind==='surface'&&!c.polygon&&!c.movementRamp&&!flatFloors.has(c.height))
+   flatFloors.set(c.height,new Uint8Array(width*depth));
+ }
+ function openFloor(x,z,y){
+  const cells=flatFloors.get(y);if(!cells)return false;
+  const ix=Math.floor(x)-left,iz=Math.floor(z)-top;
+  if(ix<0||ix>=width||iz<0||iz>=depth)return false;
+  const id=iz*width+ix;
+  if(!cells[id]){
+   const cx=ix+left,cz=iz+top;
+   let covered=false;
+   for(const c of collision.query(cx+.5,cz+.5,radius+.5)){
+    if(c.disabled)continue;
+    if(c.height>y&&(c.base||0)<y+1.7){covered=false;break;}
+    if(c.kind==='surface'&&!c.polygon&&!c.movementRamp&&c.height===y&&
+       c.minX<=cx&&c.maxX>=cx+1&&c.minZ<=cz&&c.maxZ>=cz+1)covered=true;
+   }
+   cells[id]=covered?1:2;
+  }
+  return cells[id]===1;
+ }
  function openGround(x,z){
   const ix=Math.floor(x)-left,iz=Math.floor(z)-top;
   if(ix<0||ix>=width||iz<0||iz>=depth)return false;
@@ -44,7 +71,11 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
  function isWalkable(x,z,y=0){return Number.isFinite(x)&&Number.isFinite(z)&&Number.isFinite(y)&&x>=bounds.minX+radius&&x<=bounds.maxX-radius&&z>=bounds.minZ+radius&&z<=bounds.maxZ-radius&&(map.world.userData.bomberCollapsed?Math.abs(y)<.19:map.walkHeights(x,z).some(h=>Math.abs(h-y)<.19)&&!collision.blocked(x,z,radius,y,map.ductAt(x,z,y)?1.15:1.7));}
  function clearSegment(ax,az,bx,bz,ay=0,by=ay){
   const revision=map.collision.revision,state=!!map.world.userData.bomberCollapsed;
-  if(revision!==segmentRevision||state!==collapsed){segments.clear();segmentCursor=0;segmentKeys.fill(undefined);groundCells?.fill(0);segmentRevision=revision;collapsed=state;}
+  if(revision!==segmentRevision||state!==collapsed){
+   segments.clear();segmentCursor=0;segmentKeys.fill(undefined);groundCells?.fill(0);
+   for(const cells of flatFloors.values())cells.fill(0);
+   segmentRevision=revision;collapsed=state;
+  }
   const k=[ax,az,bx,bz,ay,by].join(','),cached=segments.get(k);if(cached!==undefined)return cached;
   const result=traceSegment(ax,az,bx,bz,ay,by);
   // Exact FIFO eviction without restarting an iterator on every cache miss.
@@ -58,7 +89,7 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
   let px=ax,pz=az;
   for(let i=1;i<=n;i++){
    const f=i/n,x=ax+(bx-ax)*f,z=az+(bz-az)*f;
-   if(y===0&&groundCells&&!collapsed&&openGround(x,z)){px=x;pz=z;continue;}
+   if(!collapsed&&((y===0&&groundCells&&openGround(x,z))||(flatFloors.size&&openFloor(x,z,y)))){px=x;pz=z;continue;}
    const next=support(x,z,y);if(next===null)return false;
    // Actor movement first follows the slope, then steps onto a real landing.
    // Preserve the normal ledge limit everywhere outside that shared ramp.
@@ -121,7 +152,28 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
  const connectorOrder=(a,b)=>a.c-b.c||a.id-b.id;
  function connector(p,incoming=false){const found=[];const cx=Math.floor(p.x/4),cz=Math.floor(p.z/4);for(let z=cz-1;z<=cz+1;z++)for(let x=cx-1;x<=cx+1;x++)for(const q of connectorCells.get(key(x,z))||[]){const c=Math.hypot(p.x-q.x,p.z-q.z)+Math.abs(p.y-q.y)*4;if(c<=4)found.push({c,id:q.id,q});}
   found.sort(connectorOrder);for(const {q} of found){const a=incoming?q:p,b=incoming?p:q;if(clearSegment(a.x,a.z,b.x,b.z,a.y,b.y))return q.id;}return -1;}
+ // Scoring and movement often ask for the exact same opening routes.
+ // Remember the final, smoothed points as well as the grid path. Never
+ // hand cached arrays/points to callers (advance shifts the first point).
+ const complete=new Map();
+ let completeRevision=-1,completeCollapsed=false;
  function path(ax,az,bx,bz,ay=0,by=0,useGates=false){
+  if(!map.rebuilt)return solve(ax,az,bx,bz,ay,by,useGates);
+  const revision=map.collision.revision,state=!!map.world.userData.bomberCollapsed;
+  if(revision!==completeRevision||state!==completeCollapsed){
+   complete.clear();completeRevision=revision;completeCollapsed=state;
+  }
+  const id=[ax,az,ay,bx,bz,by,useGates&&gateEdges.size?1:0].join(',');
+  const saved=complete.get(id);
+  if(saved)return saved.map(p=>({...p}));
+  const result=solve(ax,az,bx,bz,ay,by,useGates);
+  if(result.length>1){
+   if(complete.size>=128)complete.delete(complete.keys().next().value);
+   complete.set(id,result.map(p=>({...p})));
+  }
+  return result;
+ }
+ function solve(ax,az,bx,bz,ay,by,useGates){
   const a=nearest(ax,az,ay),b=nearest(bx,bz,by);if(!a||!b)return [];
   if(clearSegment(a.x,a.z,b.x,b.z,a.y,b.y))return [{...b,crouch:!!map.ductAt(b.x,b.z,b.y)}];
   const start=connector(a),finish=connector(b,true);if(start<0||finish<0)return [];

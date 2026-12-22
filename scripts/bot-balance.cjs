@@ -22,7 +22,7 @@ const config = {
   survey: options.survey === 'true', out: options.out || path.join(root, '..', 'bot-balance-report.json'),
   sourceSha256: Object.fromEntries(['game.js','abilities.js','character-skills.js','rules.js'].map(f => [f,createHash('sha256').update(fs.readFileSync(path.join(root,'public',f))).digest('hex')])),
 };
-if (!config.maps.every(v => ['hashimoto', 'hirakata'].includes(v))) throw Error('Unknown map');
+if (!config.maps.every(v => ['hashimoto', 'hirakata','womb-v3','trc-v3','hashimoto-v3','hirakata-v3'].includes(v))) throw Error('Unknown map');
 if (!/^[a-z]+$/.test(config.focal) || !/^[cqex]+$/.test(config.ablate)) throw Error('Invalid kit/key');
 if (!['full','low','empty'].includes(config.magazine) || !['full','short','empty'].includes(config.reserve)) throw Error('Invalid magazine/reserve scenario');
 if (!/^[a-z]+$/.test(config.weapon)) throw Error('Invalid weapon');
@@ -137,7 +137,7 @@ const body = `
    }
    return scale;
  };
- function advanceMeasuredRound(dt){rootStepDt=dt;rootStepSeen.clear();try{updatePlay(dt);}finally{rootStepDt=0;}}
+ function advanceMeasuredRound(dt){previous+=dt*1000;rootStepDt=dt;rootStepSeen.clear();try{updatePlay(dt);}finally{rootStepDt=0;}}
  function observeMeasuredMatch(){
    renkoPushEffects.clear();renkoPushWindows.clear();
    const drainEvents=match.drainEvents.bind(match);

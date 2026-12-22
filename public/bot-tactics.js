@@ -52,11 +52,37 @@ export function createBotHearing(){
   return {emit,listen,reset(){pulses.length=0;sequence=0;}};
 }
 
+// WOMB spawns can hear each other through the floor. Gated routing then
+// runs Dijkstra in both directions for an entire team on one tick. Give
+// each listener a turn, storing only the identity, never a destination.
+// The caller rechecks the contact and computes from live feet on that turn.
+export function createInvestigationTurns(){
+  const waiting=new Set(),seen=new Set();
+  let frame=null,selected=null;
+  function claim(actor,stamp){
+    if(frame!==stamp){
+      for(const entry of waiting)if(!seen.has(entry)||!entry.alive||entry.remoteId)waiting.delete(entry);
+      seen.clear();
+      frame=stamp;
+      selected=waiting.values().next().value||actor;
+    }
+    seen.add(actor);
+    if(selected===actor){
+      waiting.delete(actor);selected=null;
+      return true;
+    }
+    waiting.add(actor);
+    return false;
+  }
+  return {claim,reset(){waiting.clear();seen.clear();frame=selected=null;}};
+}
 export function createBotTactics({sites,navigation,collision,lanes=[],attackSpawn={x:0,z:65},defendSpawn={x:0,z:-70},seed=0,spreadRoutes=false}){
+  const investigations=createInvestigationTurns();
   const teamSkills=createBotTeamPlanner();
   const intel=new Map(),plans=new Map(),routes=new Map(),retakes=new Map(),approaches=new Map();
   let pending=[],nextJob=0,routeRevision=collision?.revision,allowPrepared=false;
   const prepared=new Map(),jobKey=(a,b)=>`${a.id}:${b.x},${b.y||0},${b.z}`;
+  let pickup=null;
   // Across rounds retain only a coarse site vote, never an enemy position or aim target.
   const openings=[],openingEnemies=new Map();let openingTeams=null;
   let round=1,cached=null,planTime=-Infinity,planKey='',roundStartedAt=null,retiredTargetIds=[];
@@ -70,7 +96,8 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
       openings.push({round,...openingTeams,site});
       while(openings.length&&value-openings[0].round>BOT_HABITS.rounds)openings.shift();
     }else openings.length=0;
-    openingEnemies.clear();openingTeams=null;pending=[];nextJob=0;prepared.clear();
+    openingEnemies.clear();openingTeams=null;pending=[];nextJob=0;prepared.clear();pickup=null;
+    investigations.reset();
     round=value;intel.clear();plans.clear();routes.clear();retakes.clear();approaches.clear();teamSkills.reset();cached=null;planTime=-Infinity;planKey='';roundStartedAt=null;retiredTargetIds=[];
   }
   function recordOpening(team,opponent,now,spike){
@@ -287,6 +314,29 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
     }
     cached={siteId:site.id,roles,defuserId:defuser?.id||null,recovererId:recoverer?.id||null};return cached;
   }
+  // A dropped bomb changes the plan key on pickup, bypassing the normal
+  // between-plan work. Prime graph/visibility caches only: never commit a
+  // speculative score, change roles, or use a stale position for movement.
+  function primePickup(plan,actors,spike,now,frame){
+    if(plan!==cached||spike.status!=='dropped'||!plan.recovererId||now-planTime<.16)return;
+    if(pickup?.plan!==plan){
+      const runner=actors.find(a=>a.id===plan.recovererId);
+      if(!runner||!aiActor(runner)||distance(runner,spike)>9)return;
+      const jobs=[];
+      for(const lane of lanes){
+        const p=lane.points?.[Math.floor(lane.points.length/2)];
+        if(p)jobs.push([runner,Array.isArray(p)?{x:p[0],z:p[1],y:p[2]}:p]);
+      }
+      for(const site of sites)for(const p of site.plantPositions||[site])jobs.push([runner,p]);
+      for(const actor of actors)if(aiActor(actor)&&actor.team!==runner.team)
+        for(const site of sites)jobs.push([actor,site]);
+      pickup={plan,jobs,index:0};
+    }
+    if(pickup.frame===frame||pickup.index>=pickup.jobs.length)return;
+    pickup.frame=frame;
+    const [a,b]=pickup.jobs[pickup.index++];
+    navigation.path(a.x,a.z,b.x,b.z,a.y||0,b.y||0);
+  }
   function investigation(bot,now,role,spike){
     const seen=bot.lastSeen;if(!seen||now-seen.seenAt>2.8||now<seen.seenAt||role?.urgent||role?.role==='plant'||role?.role==='defuse')return null;
     if(distance(bot,seen)<2||distance(bot,seen)>19)return null;
@@ -340,7 +390,7 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
     }
     return {allow:!danger,urgent:false,phase:danger?'fight':state.phase,watch};
   }
-  return {reset,observe,contacts,routeDistance,plantPosition,selectSite,nearestReachable,update,investigation,defuseDecision,
+  return {reset,observe,contacts,routeDistance,plantPosition,selectSite,nearestReachable,update,primePickup,investigations,investigation,defuseDecision,
     skillPlan:input=>teamSkills.update({...input,retiredTargetIds,contacts:{blue:contacts('blue',input.now),red:contacts('red',input.now)}}),
     skillAccepted:teamSkills.accepted,skillState:teamSkills.snapshot};
 }
