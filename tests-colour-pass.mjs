@@ -13,7 +13,7 @@ assert.equal(batches.length,1);
 const {proxy,items}=batches[0];
 const raw=new ArrayBuffer(4);
 const data={batches:1,ranges:[[0,[0,3]],[0,[3,36]]],hidden:{[sector(0,0,0)]:[0]}};
-const mesh=items[0],g=mesh.geometry;
+const mesh=new T.Mesh(new T.BoxGeometry()),g=mesh.geometry;
 assert.equal(createSectorView(T,[mesh],raw,data),undefined);
 data.key=stageKey(raw);
 const view=createSectorView(T,[mesh],raw,data);
@@ -29,9 +29,9 @@ assert.throws(()=>pass(()=>{
 }),/render aborted/);
 assert.ok(checked&&items.every(m=>m.visible)&&!proxy.visible);
 assert.equal(mesh.geometry,g);
-mesh.material.emissiveIntensity=2;
-pass(()=>assert.ok(!proxy.visible&&mesh.visible));
-mesh.material.emissiveIntensity=1;
+items[0].material.emissiveIntensity=2;
+pass(()=>assert.ok(!proxy.visible&&items[0].visible));
+items[0].material.emissiveIntensity=1;
 const bytes=view.stats.indexBytes;
 data.hidden[sector(8,0,0)]=[0];
 view.begin({x:8,y:0,z:0},[]);
@@ -40,8 +40,27 @@ mesh.geometry.addEventListener('dispose',()=>{released=true;});
 view.end();
 assert.equal(view.stats.indexBytes,bytes);
 g.dispose();assert.ok(released);
-mesh.position.y=2;
-pass(()=>assert.ok(!proxy.visible&&mesh.visible));
+items[0].position.y=2;
+pass(()=>assert.ok(!proxy.visible&&items[0].visible));
 assert.ok(behind([0,0,0,1,1,1],[3,0,0,4,1,1],[0,2,-1,2,-1,2]));
 assert.ok(!behind([0,0,0,1,1,1],[3,0,0,4,1,1],[0,2,-1,.99,-1,2]));
 console.log('PASS conservative sector, stale bake, rigid groups, moving parts, draw failure and ray geometry restoration');
+
+// A draw group hides its individual members temporarily. Only destruction
+// should expose an actor standing directly behind one of those members.
+const target=new T.Mesh(),enemy=new T.Group();
+enemy.position.z=15;
+const cover={target,minX:-4,maxX:4,minZ:5,maxZ:6,base:-1,height:4};
+const arena={renderWalls:[cover],renderHidden:[],world:{visible:true,userData:{},sectorView:{
+ begin(_,hidden){if(target.visible){target.visible=false;hidden.push(target);}},end(){}
+}}};
+for(const intact of [true,false,true]){
+ target.visible=intact;
+ drawMatch({render(){
+  assert.equal(target.visible,false);
+  assert.equal(enemy.visible,!intact);
+ }},{},{position:new T.Vector3(0,1.65,0)},arena,[{group:enemy,alive:true}]);
+ assert.equal(target.visible,intact);
+ assert.equal(enemy.visible,true);
+}
+console.log('PASS grouped cover occludes until destruction and after restoration');

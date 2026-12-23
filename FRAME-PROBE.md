@@ -1,5 +1,24 @@
 # 対戦中のフレーム計測
 
+## 再構成版の経路・可視性・LOD
+
+4マップの地形や従来の建築バイナリを更新した後、リポジトリ直下で次を実行する。出力は `public/architecture` のマップ別の `.routes.bin`、`.visibility.bin`、`.lod.bin`。通常の起動には Blender は不要。
+
+```sh
+node scripts/bake-routing.mjs
+node scripts/bake-visibility.mjs
+blender --background --factory-startup --disable-autoexec -t 4 --python-exit-code 1 -P scripts/bake-lod.py
+npm run check:latency
+blender --background --factory-startup --disable-autoexec -t 4 --python-exit-code 1 -P scripts/bake-lod.py -- --check
+```
+
+- 経路グラフと定番の初動経路を事前計算し、新たな長距離経路は Web Worker へ送る。緊急時、衝突形状の変更後、結果の遅延時などはメイン側の計算に戻る。同期処理は残る。
+- 固定建築の陰で区画内のどこからも見えない部分を事前に調べる。視点が区画をまたぐ時に、影響を受けるメッシュの描画インデックスを更新する。破壊物は個別に復元できる状態を保つ。データが未取得の場合は元の描画を使う。
+- 軽量設定では遠方の小さな装飾を段階的に省略し、キャラクターの一部の球面を簡略化する。ズーム中は元の詳細度を使う。通常視点の描画後に形状を戻し、ヒット判定や別カメラに使い回さない。
+- `?frameProbe=1` のときだけ `window.qaLatency()` から経路要求と採用件数、可視性とLODの統計を取得できる。件数は累計で、経路側はプランナー単位、可視性側はステージ単位。省略面数は現在の区画での計算値で、視野外の面も含む。
+- Chrome の軽量設定では `&lowLatencyCanvas=0` で低遅延コンテキストを、`&gpuQueue=0` で GPU の待ち行列監視を個別に無効にできる。固定720pでは解像度制御と監視を使用しない。GPUの監視は WebGL2 の待ち時間ゼロのポーリングのみ。
+- 比較時は同一の解像度・編成・入力パターンで実行順を入れ替える。入力のあったフレームの最後の視点入力からメイン描画の発行までを集計する。HUD更新後の時刻、フレーム間隔、入力のなかったフレームの停止も別に調べる。実マウスのセンサーやディスプレイの発光時刻は含まれない。
+
 ## 使い方
 
 1. リポジトリのルートで `node server.cjs` を実行し、[WOMB の計測用 URL](http://127.0.0.1:8018/play.html?map=womb-v3&frameProbe=1) を開く。ポートを変更している場合は起動ログに合わせる。ほかのステージでは `map` を差し替える。

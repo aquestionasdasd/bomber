@@ -1,3 +1,5 @@
+import {activateBatches} from './public/rig-batches.js';
+import {drawMatch} from './public/stage-visibility.js';
 import * as T from './public/vendor/three.module.js';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
@@ -24,7 +26,52 @@ for(const x of [0,19,17,40,80,10]){
 }
 assert.ok(counts[0]>counts[1]&&counts[1]===counts[2]&&counts[2]>counts[3]&&counts[3]>counts[4]&&counts[5]===counts[0]);
 console.log('PASS avatar LOD and hysteresis',counts.map(n=>n/3));
+const seen=[],zoomStage={renderWalls:[{}],renderHidden:[],world:{userData:{},visible:true,
+ sectorView:{begin(eye,hidden,allow){seen.push(allow);},end(){}}
+}};
+bot.visual.drawBatches=[];
+for(const [fov,zoom,full] of [[76,1,false],[40,1,true],[76,2,true],[76,1,false]]){
+ drawMatch({render(){
+  assert.equal(body.geometry===src,full);
+  assert.equal(head.geometry,src);
+ }},{},{fov,zoom,position:{x:80,y:1,z:0}},zoomStage,[bot]);
+ assert.equal(body.geometry,src);
+}
+assert.deepEqual(seen,[true,false,false,true]);
 
+const root=new T.Group(),batches=[];
+for(let j=0;j<5;j++){
+ const frame=new T.Group();
+ frame.matrixAutoUpdate=false;frame.matrix.makeTranslation(j,.5,0);
+ const mesh=new T.Mesh(new T.SphereGeometry(1,18,12),new T.MeshStandardMaterial({color:j+1}));
+ mesh.scale.set(.12,.23,.1);
+ frame.add(mesh);root.add(frame);
+}
+const details=sphereDetails(T,root,batches),hidden=[],shown=[];
+assert.equal(batches.length,1);
+activateBatches(batches,hidden,shown);
+assert.equal(hidden.length,5);
+const proxy=shown[0],matrix=new T.Matrix4();
+assert.ok(proxy.isInstancedMesh);
+proxy.getMatrixAt(3,matrix);assert.equal(matrix.elements[12],3);
+const saved=[];
+activateDetail({group:root,visual:{sphereDetails:details}},{x:70,y:0,z:0},saved);
+assert.ok(proxy.geometry.index.count<hidden[0].geometry.index.count);
+for(const i of saved)i.mesh.geometry=i.levels[0];
+for(const m of hidden)m.visible=true;
+proxy.visible=false;
+root.children[1].visible=false;
+activateBatches(batches,[],[]);
+assert.equal(proxy.visible,false);
+root.children[1].visible=true;
+root.children[1].matrix.makeScale(-1,1,1);
+activateBatches(batches,[],[]);
+assert.equal(proxy.visible,false);
+root.children[1].matrix.identity();
+root.children[1].children[0].material.emissive.setHex(0x10000);
+activateBatches(batches,[],[]);
+assert.equal(proxy.visible,false);
+console.log('PASS joint instancing, transforms, partial visibility and LOD');
 const ctx=new Proxy({measureText:()=>({width:80})},{get:(o,k)=>o[k]||(()=>{})});
 globalThis.document={createElement:()=>({getContext:()=>ctx})};
 graphics.economy=true;

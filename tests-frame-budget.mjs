@@ -25,6 +25,7 @@ for(const test of [integrated(7,5),integrated(30,1)]){
 }
 assert.deepEqual(integrated(7,3).scales,[1]);
 assert.deepEqual(integrated(4,5).scales,[1]);
+assert.deepEqual(integrated(16.7,2).scales,[1]);
 const fn=createMapLayer(),map={rebuilt:true,collision:{revision:0},world:{userData:{}}};
 globalThis.document={createElement:()=>({getContext:()=>({})})};
 let painted=0;

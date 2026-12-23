@@ -55,17 +55,23 @@ export function batchAvatar(T,root){
 }
 
 export function activateBatches(batches,hidden,shown){
- outer:for(const {items,proxy,poses,colors} of batches){
+ outer:for(const {items,proxy,poses,colors,joint} of batches){
   if(!proxy.parent?.visible)continue;
   for(let i=0;i<items.length;i++){
    const o=items[i];
-   if(!o.visible||o.parent!==proxy.parent||!o.material.color.equals(colors[i]))continue outer;
+   if(!o.visible||!o.material.color.equals(colors[i]))continue outer;
+   if(joint?(!o.parent?.visible||o.parent.parent!==proxy.parent):o.parent!==proxy.parent)continue outer;
    const m=o.material,ref=proxy.material;
    if(m.opacity!==ref.opacity||m.transparent!==ref.transparent||m.emissiveIntensity!==ref.emissiveIntensity||
       !m.emissive.equals(ref.emissive)||m.roughness!==ref.roughness||m.metalness!==ref.metalness||!m.visible)continue outer;
    if(o.matrixAutoUpdate)o.updateMatrix();
-   if(!o.matrix.equals(poses[i]))continue outer;
+   if(joint){
+    joint.multiplyMatrices(o.parent.matrix,o.matrix);
+    if(joint.determinant()<=0)continue outer;
+    proxy.setMatrixAt(i,joint);
+   }else if(!o.matrix.equals(poses[i]))continue outer;
   }
+  if(joint){proxy.instanceMatrix.needsUpdate=true;proxy.computeBoundingSphere();}
   for(const o of items){o.visible=false;hidden.push(o);}
   proxy.visible=true;shown.push(proxy);
  }

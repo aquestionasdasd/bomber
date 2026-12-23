@@ -112,7 +112,6 @@ export function drawMatch(renderer,scene,camera,map,bots){
   const view=map.world.sectorView;
   try{
     const zoomed=camera.fov<75.99||camera.zoom>1;
-    view?.begin(camera.position,hidden,!zoomed);
     for(const bot of bots){
       const g=bot.group;
       if(bot.alive&&g?.visible&&!bot.kit?.knivesActive&&hiddenByWall(map.renderWalls,camera.position,g.position,map.rebuilt?map.minY:undefined)){
@@ -122,6 +121,9 @@ export function drawMatch(renderer,scene,camera,map,bots){
         if(!zoomed)activateDetail(bot,camera.position,restore);
       }
     }
+    // Read the actual cover state before grouping intact bus targets.
+    // A target drawn by its neighbour still occludes actors behind it.
+    view?.begin(camera.position,hidden,!zoomed);
     drawColour(renderer,scene,camera,map);
   }finally{
     // HUD, the secondary camera and all simulation queries keep the whole roster.

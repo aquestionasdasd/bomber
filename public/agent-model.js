@@ -716,8 +716,8 @@ export function createAgentModel(THREE, { bot = null, team = 'red', variant = 0,
     });
     if(bot&&graphics.renderer&&graphics.economy){
       const batches=batchAvatar(THREE,avatar.group);
-      drawBatches.push(...batches);
       details.push(...sphereDetails(THREE,avatar.group,batches));
+      drawBatches.push(...batches);
     }
     enemyRim.register(avatar.group);
   }
@@ -1133,7 +1133,7 @@ export function createAgentModel(THREE, { bot = null, team = 'red', variant = 0,
     group.visible=true;group.rotation.set(0,0,0);group.scale.set(1,1,1);
     return true;
   }
-  function dispose() { if (disposed) return; disposed = true; group.removeFromParent(); enemyRim.dispose(); for(const b of drawBatches){b.proxy.removeFromParent();b.material.dispose();b.geometry.dispose();} renkoAvatar?.dispose(); sunflowerAvatar?.dispose(); starMascotAvatar?.dispose(); solderAvatar?.dispose(); iagnuAvatar?.dispose(); onoAvatar?.dispose(); grassBlockAvatar?.dispose(); nopeAvatar?.dispose(); duckAvatar?.dispose(); catAvatar?.dispose();carAvatar?.dispose();nobiAvatar?.dispose();japanAvatar?.dispose();capAvatar?.dispose();urchinAvatar?.dispose();onnaraAvatar?.dispose(); knifeFan?.dispose(); kit.dispose(); finishes.release(); }
+  function dispose() { if (disposed) return; disposed = true; group.removeFromParent(); enemyRim.dispose(); for(const b of drawBatches){b.proxy.removeFromParent();b.material.dispose();b.geometry?.dispose();b.proxy.dispose?.();} renkoAvatar?.dispose(); sunflowerAvatar?.dispose(); starMascotAvatar?.dispose(); solderAvatar?.dispose(); iagnuAvatar?.dispose(); onoAvatar?.dispose(); grassBlockAvatar?.dispose(); nopeAvatar?.dispose(); duckAvatar?.dispose(); catAvatar?.dispose();carAvatar?.dispose();nobiAvatar?.dispose();japanAvatar?.dispose();capAvatar?.dispose();urchinAvatar?.dispose();onnaraAvatar?.dispose(); knifeFan?.dispose(); kit.dispose(); finishes.release(); }
   return { group, head, drawBatches, sphereDetails:details, meshes: kit.meshes, muzzle, armL: leftArm.root, armR: rightArm.root,
     legL: leftLeg.root, legR: rightLeg.root, ownedMaterials, update, dispose, rebindRound };
 }

@@ -38,6 +38,41 @@ export function sphereDetails(T,root,batches){
   }
   details.push({mesh:o,levels:levels.get(g)});
  });
+ // Only combine exact copies under direct avatar joints. Use the same
+ // source sphere for LOD, including normal, UV and winding.
+ const bins=new Map();
+ for(const item of details){
+  const o=item.mesh,m=o.material,g=o.geometry;
+  if(o.parent.parent!==root||o.parent.matrixAutoUpdate||o.children.length||
+     m.type!=='MeshStandardMaterial'||m.vertexColors||m.opacity!==1||m.alphaTest||
+     m.wireframe||m.flatShading||!m.depthTest||!m.depthWrite||m.polygonOffset||
+     Object.values(m).some(v=>v?.isTexture))continue;
+  const key=[g.attributes.position.count,g.parameters.widthSegments,g.parameters.radius,
+   m.side,m.roughness,m.metalness,m.emissive.getHex(),m.emissiveIntensity,m.fog,m.toneMapped,
+   o.castShadow,o.receiveShadow,o.renderOrder,o.layers.mask].join();
+  if(!bins.has(key))bins.set(key,[]);
+  bins.get(key).push(item);
+ }
+ const same=(a,b)=>a===b||a.length===b.length&&a.every((x,i)=>x===b[i]);
+ for(const group of bins.values()){
+  if(group.length<4)continue;
+  const items=group.map(t=>t.mesh),first=items[0],geometry=first.geometry;
+  if(items.some(o=>!same(o.geometry.index.array,geometry.index.array)||
+   ['position','normal','uv'].some(k=>!o.geometry.attributes[k]||
+    !same(o.geometry.attributes[k].array,geometry.attributes[k].array))))continue;
+  const material=first.material.clone();
+  material.color.setRGB(1,1,1);
+  const proxy=new T.InstancedMesh(geometry,material,items.length);
+  proxy.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  proxy.visible=false;proxy.matrixAutoUpdate=false;proxy.raycast=()=>{};
+  proxy.castShadow=first.castShadow;proxy.receiveShadow=first.receiveShadow;
+  proxy.renderOrder=first.renderOrder;proxy.layers.mask=first.layers.mask;
+  const colors=items.map(o=>o.material.color.clone());
+  colors.forEach((c,i)=>proxy.setColorAt(i,c));
+  root.add(proxy);
+  batches.push({items,proxy,colors,material,joint:new T.Matrix4()});
+  details.push({mesh:proxy,levels:group[0].levels});
+ }
  return details;
 }
 
@@ -50,7 +85,7 @@ export function activateDetail(bot,eye,restore){
  while(n>0&&d<[0,16,34,60][n])n--;
  visual.detailLevel=n;
  if(n)for(const item of items){
-  if(item.mesh.geometry!==item.levels[0]||item.levels[n]===item.levels[0])continue;
+  if(!item.mesh.visible||item.mesh.geometry!==item.levels[0]||item.levels[n]===item.levels[0])continue;
   restore.push(item);
   item.mesh.geometry=item.levels[n];
  }
