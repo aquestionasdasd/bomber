@@ -52,6 +52,27 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
  }
  const full=original.reduce((n,g)=>n+g.index.count/3,0);
  const eyes=Object.keys(pvs.hidden).map(k=>{const [x,y,z]=sectorBox(k);return{x:x+.5,y:y+.5,z:z+.5};});
+ if(id==='hirakata'){
+  // Look outside the bake so all intact bus targets are candidates.
+  const off={x:1000,y:0,z:1000},hidden=[];
+  view.begin(off,hidden,false);
+  const combined=hidden.slice();
+  assert.ok(combined.length>0);
+  view.end();for(const m of hidden)m.visible=true;
+  const victim=combined[0];
+  for(const bad of ['visible','matrix','material']){
+   const mat=victim.material;
+   if(bad==='visible')victim.visible=false;
+   if(bad==='matrix')victim.matrix.makeTranslation(1,0,0);
+   if(bad==='material')victim.material=mat.clone();
+   const gone=[];
+   view.begin(off,gone,false);
+   assert.ok(!gone.includes(victim)&&gone.length<combined.length);
+   assert.equal(victim.geometry,original[parts.indexOf(victim)]);
+   view.end();for(const m of gone)m.visible=true;
+   victim.visible=true;victim.matrix.identity();victim.material=mat;
+  }
+ }
  const times=[];
  let maxLod=0;
  function run(eye,allow=true){
@@ -85,6 +106,9 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
  assert.equal(view.stats.transitions-before,400);
  times.shift();times.sort((a,b)=>a-b);
  console.log(id,eyes.length,'sectors, max LOD',maxLod,'400 transitions CPU p95/max ms',times[Math.floor(times.length*.95)].toFixed(3),times.at(-1).toFixed(3),'index bytes',view.stats.indexBytes);
+ const empty=createSectorView(T,parts,raw,pvs,{...lod,parts:{}},layout);
+ empty.begin(far,[],true);empty.end();
+ assert.throws(()=>assert.ok(empty.stats.lodTriangles>0));
  const plain=createSectorView(T,parts,raw,pvs,{...lod,key:'stale'},layout);
  plain.begin({x:1000,y:0,z:1000},[]);plain.end();
  assert.equal(plain.stats.lodTriangles,0);

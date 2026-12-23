@@ -227,7 +227,10 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
       }
       return cached;
     }
-    allowPrepared=spreadRoutes&&key===planKey&&spike.status==='carried'&&remaining>25;
+    // A freshly collected spike can reuse the same bounded samples as a
+    // periodic decision only when the predicted runner actually picked it up.
+    const collected=pickup?.plan===cached&&pickup?.runner===spike.carrier&&pickup?.revision===collision?.revision;
+    allowPrepared=spreadRoutes&&(key===planKey||collected)&&spike.status==='carried'&&remaining>25;
     planKey=key;planTime=now;
     for(const known of intel.values())for(const id of known.keys())if(actors.some(a=>a.id===id&&!a.alive))known.delete(id);
     const order=(a,b)=>pick(`order:${a.id}`)-pick(`order:${b.id}`);
@@ -315,8 +318,8 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
     cached={siteId:site.id,roles,defuserId:defuser?.id||null,recovererId:recoverer?.id||null};return cached;
   }
   // A dropped bomb changes the plan key on pickup, bypassing the normal
-  // between-plan work. Prime graph/visibility caches only: never commit a
-  // speculative score, change roles, or use a stale position for movement.
+  // between-plan work. Prepare ranking costs only. Actual movement always
+  // plans from the current position, never from this sample.
   function primePickup(plan,actors,spike,now,frame){
     if(plan!==cached||spike.status!=='dropped'||!plan.recovererId||now-planTime<.16)return;
     if(pickup?.plan!==plan){
@@ -330,12 +333,14 @@ export function createBotTactics({sites,navigation,collision,lanes=[],attackSpaw
       for(const site of sites)for(const p of site.plantPositions||[site])jobs.push([runner,p]);
       for(const actor of actors)if(aiActor(actor)&&actor.team!==runner.team)
         for(const site of sites)jobs.push([actor,site]);
-      pickup={plan,jobs,index:0};
+      pickup={plan,jobs,index:0,runner:runner.id,revision:collision?.revision};
     }
     if(pickup.frame===frame||pickup.index>=pickup.jobs.length)return;
     pickup.frame=frame;
     const [a,b]=pickup.jobs[pickup.index++];
-    navigation.path(a.x,a.z,b.x,b.z,a.y||0,b.y||0);
+    const cost=measureRoute(a,b);
+    if(navigation.known&&Number.isFinite(cost)&&pickup.revision===collision?.revision)
+      prepared.set(jobKey(a,b),{x:a.x,z:a.z,y:a.y||0,at:now,cost});
   }
   function investigation(bot,now,role,spike){
     const seen=bot.lastSeen;if(!seen||now-seen.seenAt>2.8||now<seen.seenAt||role?.urgent||role?.role==='plant'||role?.role==='defuse')return null;

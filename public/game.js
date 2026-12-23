@@ -1,3 +1,4 @@
+import {watchQueue,createMapLayer} from './frame-budget.js';
 import {preparePlanner} from './route-planner.js';
 import { createShaderWarmup } from './shader-warmup.js';
 import { createFrameProbe } from './frame-probe.js';
@@ -142,6 +143,7 @@ try {
 }
 const fixed720=renderExperiments.get('resolution')==='720p';
 const resolutionBudget=graphics.economy&&!fixed720?createResolutionBudget(dpr=>renderer.setPixelRatio(dpr)):null;
+const gpuQueue=resolutionBudget&&renderExperiments.get('gpuQueue')!=='0'?watchQueue(renderer.backend?.gl):null;
 renderer.setPixelRatio(fixed720?1:Math.min(devicePixelRatio,graphics.economy?1:1.7));
 if(renderExperiments.get('hudVignette')==='0'&&typeof document!=='undefined')document.documentElement?.classList?.add('no-hud-vignette');
 renderer.shadowMap.enabled = true;
@@ -832,7 +834,8 @@ function renderWithDetonation(dt=0){
       camera.rotation.z+=Math.sin(t*67)*.009*shake;camera.rotation.x+=Math.sin(t*57)*.006*shake;
       renderer.toneMappingExposure=exposure+clamp(fx.flash,0,1)*.8;
     }
-    if($('detonation-flash'))$('detonation-flash').style.opacity=String(clamp(fx.flash,0,1)*.32);
+    const flash=$('detonation-flash'),opacity=String(clamp(fx.flash,0,1)*.32);
+    if(flash&&flash.style.opacity!==opacity)flash.style.opacity=opacity;
     // Last render gate also covers an asynchronous guest snapshot/equip and pause.
     const scopeActive=aiming&&!sniperCycleRemaining()&&player.alive&&weapon().scope&&!reloading&&!player.serviceReload&&!interactionHeld&&!busSeat()&&['play','pause'].includes(mode);
     if(scopeActive||victoryCamera.active)gun.visible=false;
@@ -3382,7 +3385,7 @@ function updateCombatReport(){
   const key=JSON.stringify([player.id,report]);if(key===combatReportKey)return;combatReportKey=key;
   renderCombatReport(panel,report,{document});panel.open=true;
 }
-let hudRefresh=0;
+let hudRefresh=0,pendingHud=false;
 function updateHUD(){
   hudRefresh=.05;
   if(!match)return;
@@ -3509,6 +3512,7 @@ function updateHUD(){
   competitiveUI.update({uiMode:objectivePractice?'objective':rangeSession?'range':exploring?'practice':'match',phase:match.phase,alive:player.alive,round:match.round,hp:player.hp,weaponId:inventory.active,mag:firearm?armedWeapon.mag:0,ammo:player.ammo,reloading:reloading>0||!!player.serviceReload,overtime:match.overtime,seconds:timeLeft,side:ownSide(),planted,spikeStatus:s.status,carrier:s.carrier===player.id,ultPoints:k.ultPoints,aimKey:duckAim,character:k.character,skills:[...['c','q','e'].map(key=>({key,...getCharacterSkill(k.character,key)})),getCharacterUltimate(k.character)]},hudText);
   for(const id in hudText){const node=$(id);if(node&&String(node.textContent)!==String(hudText[id]))node.textContent=hudText[id];}
 }
+const miniLayer=createMapLayer();
 function drawMinimap(target,large=false){
   if(!target)return;const ctx=target.getContext('2d'),w=target.width,h=target.height,pad=large?40:14;
   const viewer=!player.alive&&spectatedBot?spectatedBot:player;
@@ -3524,7 +3528,9 @@ function drawMinimap(target,large=false){
   const grid=large?20:20;ctx.strokeStyle='rgba(156,197,200,.08)';ctx.lineWidth=1;
   for(let x=Math.ceil(bounds.minX/grid)*grid;x<bounds.maxX;x+=grid){ctx.beginPath();ctx.moveTo(px(x),0);ctx.lineTo(px(x),h);ctx.stroke();}
   for(let z=Math.ceil(bounds.minZ/grid)*grid;z<bounds.maxZ;z+=grid){ctx.beginPath();ctx.moveTo(0,pz(z));ctx.lineTo(w,pz(z));ctx.stroke();}
-  drawMapShapes(ctx,floorMap.mapShapes,{bounds,px,pz,scale,large});
+  const paintShapes=context=>drawMapShapes(context,floorMap.mapShapes,{bounds,px,pz,scale,large});
+  if(large)paintShapes(ctx);
+  else miniLayer(map,[w,h,bounds.minX,bounds.minZ,scale].join(','),w,h,shownFloor,ctx,paintShapes);
   if(large&&map.tactical?.flanks){ctx.save();ctx.strokeStyle='#8bc9bd';ctx.lineWidth=2;ctx.setLineDash([5,4]);for(const flank of map.tactical.flanks){const points=flank.points;ctx.beginPath();ctx.moveTo(px(points[0][0]),pz(points[0][1]));for(const[x,z]of points.slice(1))ctx.lineTo(px(x),pz(z));ctx.stroke();const[a,b]=points.slice(-2),angle=Math.atan2(b[1]-a[1],b[0]-a[0]);ctx.setLineDash([]);ctx.beginPath();for(const side of[-1,1]){ctx.moveTo(px(b[0]),pz(b[1]));ctx.lineTo(px(b[0])-Math.cos(angle+side*.5)*9,pz(b[1])-Math.sin(angle+side*.5)*9);}ctx.stroke();ctx.setLineDash([5,4]);}ctx.restore();}
   if(large&&exploring&&map.combatBounds&&map.combatBounds!==map.bounds&&(map.layeredNavigation!==true||['minX','maxX','minZ','maxZ'].some(k=>map.combatBounds[k]!==map.bounds[k]))){const b=map.combatBounds;ctx.save();ctx.strokeStyle='#e68172';ctx.lineWidth=2;ctx.setLineDash([6,5]);ctx.strokeRect(px(b.minX),pz(b.minZ),(b.maxX-b.minX)*scale,(b.maxZ-b.minZ)*scale);ctx.setLineDash([]);ctx.fillStyle='#efb4a8';ctx.font='12px sans-serif';ctx.textAlign='left';ctx.fillText(map.layeredNavigation===true?'対戦エリア / '+(b.maxX-b.minX)+'m × '+(b.maxZ-b.minZ)+'m':'対戦エリア / 164m',px(b.minX)+5,pz(b.minZ)+15);ctx.restore();}
   if(map.traffic)for(const bus of map.traffic.poses(elapsed)){ctx.save();ctx.translate(px(bus.x),pz(bus.z));ctx.rotate(-bus.yaw);ctx.fillStyle='#ee6675';ctx.fillRect(-1.25*scale,-5.3*scale,2.5*scale,10.6*scale);ctx.restore();}
@@ -3623,7 +3629,9 @@ function updateBots(dt){
   if(map.routeBake&&match?.phase==='buy'&&!isGuest())preparePlanner(map,navigation,match);
   if(!isGuest()&&match?.phase==='buy'&&map.layeredNavigation)prewarmBotRoutes();
   if(!isGuest()&&match?.phase==='buy'&&map.id==='trc'&&!exploring&&!map.layeredNavigation)prewarmBotRoutes();
-  const actors=[player,...bots];
+  const actors=updateBots.roster??=[];
+  actors.length=0;actors.push(player);
+  for(const b of bots)actors.push(b);
   const robotUnits=robotArmy.units();
   const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
   const spike=match?.spike;
@@ -4555,7 +4563,8 @@ function updatePlay(dt){
   const cycle=sniperCycleRemaining();
   const scoped=!!(!renkoUnarmed(player)&&aiming&&!cycle&&controlled&&weapon().scope&&!reloading&&!player.serviceReload&&!interactionHeld);
   setVisible('sniper-scope',scoped);gun.visible=player.alive&&inventory.active!=='spike'&&!scoped;
-  camera.fov=THREE.MathUtils.lerp(camera.fov,scoped?weapon().scope:!renkoUnarmed(player)&&aiming&&!cycle&&controlled?62:76,Math.min(1,dt*12));camera.updateProjectionMatrix();
+  const field=THREE.MathUtils.lerp(camera.fov,scoped?weapon().scope:!renkoUnarmed(player)&&aiming&&!cycle&&controlled?62:76,Math.min(1,dt*12));
+  if(field!==camera.fov){camera.fov=field;camera.updateProjectionMatrix();}
   if(firing&&mode==='play'&&player.alive&&!busDriving()){
     for(let count=0;count<12&&firing&&elapsed-lastShot+1e-8>=nobiShotInterval(weapon(),player);count++){
       const previousShot=lastShot;
@@ -4586,11 +4595,17 @@ function updatePlay(dt){
     if(elapsed-lastSpikeBeep>=interval){lastSpikeBeep=elapsed;sound('spike',{entity:s});}
   }
   damageFlash=Math.max(0,damageFlash-dt);hitFlash=Math.max(0,hitFlash-dt);
-  $('damage').style.opacity=damageFlash*1.4;$('hitmarker').style.opacity=hitFlash>0?'1':'0';
+  const damage=$('damage').style,hit=$('hitmarker').style;
+  const damageOpacity=String(damageFlash*1.4),hitOpacity=hitFlash>0?'1':'0';
+  if(damage.opacity!==damageOpacity)damage.opacity=damageOpacity;
+  if(hit.opacity!==hitOpacity)hit.opacity=hitOpacity;
   $('crosshair').classList.toggle('aiming',aiming);$('crosshair').classList.toggle('moving',len>0&&!aiming);
   // Shots, abilities and actions still refresh immediately at their call sites.
   // The timer/status DOM need not be rebuilt at mouse/display polling speed.
-  if((hudRefresh-=dt)<=0)updateHUD();
+  if((hudRefresh-=dt)<=0){
+    if(graphics.renderer&&mode==='play'&&map.rebuilt)pendingHud=true;
+    else updateHUD();
+  }
   if(mode==='shop')updateShop();if(mode==='score')updateScoreboard();
 }
 function objectiveActionFor(actor){
@@ -5481,7 +5496,8 @@ function frame(now){
     let remaining=dt;
     while(remaining>1e-8&&(['play','shop','map','score'].includes(mode)||onlinePlaying&&mode==='pause')){const step=Math.min(remaining,.05);updatePlay(step);remaining-=step;}
   }
-  if(resolutionBudget&&mode==='play')resolutionBudget.sample(dt);
+  if(resolutionBudget&&mode==='play')resolutionBudget.sample(dt,gpuQueue?.delayed());
+  else gpuQueue?.reset();
   tickOnline(dt);
   if(veilPlacement&&!veilPlacementCurrent()){clearVeilPlacement();if(mode==='map')resumeGame();}
   updateVictoryCamera(dt);
@@ -5490,9 +5506,18 @@ function frame(now){
   for(let i=effects.length-1;i>=0;i--){const effect=effects[i];if(['play','shop','map','score'].includes(mode)){effect.life-=dt;if(effect.velocity){effect.velocity.y-=6*dt;effect.object.position.addScaledVector(effect.velocity,dt);}}
     if(effect.life<=0){effectsGroup.remove(effect.object);effect.object.geometry.dispose();effect.object.material.dispose();effects.splice(i,1);}else effect.object.material.opacity=Math.min(1,effect.life/effect.max);
   }
-  miniTick+=dt;if(miniTick>.1&&['play','shop','map','score'].includes(mode)){drawMinimap($('minimap'));if(mode==='map')drawMinimap($('large-minimap'),true);miniTick=0;}
+  miniTick+=dt;
   syncDeathUI();map.updateVenueDisplay?.(reducedMotion.matches?0:now*.001);
+  // Raw events update the camera immediately. Apply the latest authoritative
+  // pose after network correction and before auxiliary cameras/shake.
+  if(mode==='play'&&player.alive&&!victoryCamera.active&&!busDriving()&&!netHostPaused&&
+     (camera.rotation.x!==player.pitch+renderedRecoil||camera.rotation.y!==player.yaw))
+    camera.rotation.set(player.pitch+renderedRecoil,player.yaw,0);
   const renderStart=frameDiagnostics?performance.now():0;renderWithDetonation(dt);
+  if(mode==='play')gpuQueue?.submitted();
+  // Submit the aim view before periodically rebuilding non-combat UI.
+  if(pendingHud){pendingHud=false;if(hudRefresh<=0&&match)updateHUD();}
+  if(miniTick>.1&&['play','shop','map','score'].includes(mode)){drawMinimap($('minimap'));if(mode==='map')drawMinimap($('large-minimap'),true);miniTick=0;}
   if(frameDiagnostics){const f=frameDiagnostics;f.rows[f.next]=[frameInterval,renderStart-frameStart,performance.now()-renderStart];f.next=(f.next+1)%180;
     if(++f.count%60===0){const percentile=(k,p)=>{const a=f.rows.map(r=>r[k]).sort((a,b)=>a-b);return +a[Math.floor((a.length-1)*p)].toFixed(2);};
       const output=$('frame-diagnostics');if(output)output.textContent=JSON.stringify({map:currentArenaKey(),mode,samples:f.rows.length,intervalMedianMs:percentile(0,.5),intervalP95Ms:percentile(0,.95),updateP95Ms:percentile(1,.95),renderSubmissionP95Ms:percentile(2,.95),shadowSize:sun.shadow.mapSize.x,bake:!!(map.lightingStudy?.enabled&&map.lightingStudy?.ready),mouseEventSource,lowLatencyCanvas,backend:graphics.backend,drawCalls:lastDrawCalls,hudVignette:renderExperiments.get('hudVignette')!=='0'});

@@ -174,11 +174,11 @@ export function createResolutionBudget(apply){
       level=0;
       commit();
     },
-    sample(dt){
+    sample(dt,queued=false){
       if(!Number.isFinite(dt)||dt<=0||dt>.15){cooldown=60;count=slow=fast=stable=0;return;}
       if(cooldown>0){cooldown--;return;}
-      if(dt>.022)slow++;
-      if(dt<.0178)fast++;
+      if(dt>.022||queued)slow++;
+      if(dt<.0178&&!queued)fast++;
       if(++count<90)return;
       if(slow>=32&&level<2){level++;commit();return;}
       stable=fast>=85?stable+1:0;

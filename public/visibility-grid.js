@@ -78,6 +78,43 @@ function splitDetails(b,parts,lod,zones){
  }
  b.runs=runs;
 }
+// A station can have 41 independently breakable objects. Unbroken objects
+// in one small area share a draw. One missing or occluded object switches the
+// entire group back to its own indices for that frame.
+function groupTargets(T,batches,layout){
+ const groups=new Map(),out=[];
+ for(const [j,b] of batches.entries()){
+  if(!layout?.[j]?.target)continue;
+  const p=b.source.boundingSphere.center;
+  const key=Math.floor(p.x/32)+','+Math.floor(p.z/32);
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(b);
+ }
+ for(const list of groups.values()){
+  if(list.length<2)continue;
+  const geometry=new T.BufferGeometry();
+  for(const name of ['position','normal','color']){
+   const attr=list[0].source.attributes[name];
+   const values=new attr.array.constructor(list.reduce((n,b)=>n+b.source.attributes[name].array.length,0));
+   let offset=0;
+   for(const b of list){
+    const data=b.source.attributes[name].array;
+    values.set(data,offset);offset+=data.length;
+   }
+   geometry.setAttribute(name,new T.BufferAttribute(values,3,attr.normalized));
+  }
+  const indices=[];
+  let start=0;
+  for(const b of list){
+   for(const index of b.source.index.array)indices.push(start+index);
+   start+=b.source.attributes.position.count;
+  }
+  geometry.setIndex(indices);geometry.computeBoundingSphere();
+  list[0].source.addEventListener('dispose',()=>geometry.dispose());
+  out.push({list,geometry});
+ }
+ return out;
+}
 export function createSectorView(T,meshes,raw,data,lod,layout){
  if(!data||data.batches!==meshes.length||data.key!==stageKey(raw))return;
  if(lod?.key!==data.key)lod=null;
@@ -98,6 +135,7 @@ export function createSectorView(T,meshes,raw,data,lod,layout){
   if(lod)splitDetails(b,layout[j].parts,lod,zones);
   b.source.addEventListener('dispose',()=>{b.view?.dispose();b.view=null;});
  }
+ const targetGroups=groupTargets(T,batches,layout);
  const mask=new Uint8Array(data.ranges.length);
  let previous=null,allowDetails=null;
  const stats={hiddenTriangles:0,lodTriangles:0,transitions:0,indexBytes:0};
@@ -150,6 +188,16 @@ export function createSectorView(T,meshes,raw,data,lod,layout){
   for(const b of batches)if(b.mesh.visible){
    if(!b.active){hidden.push(b.mesh);b.mesh.visible=false;}
    else b.mesh.geometry=b.active;
+  }
+  for(const {list,geometry} of targetGroups){
+   const first=list[0].mesh;
+   if(!list.every(b=>b.mesh.visible&&b.active===b.source&&!b.mesh.matrixAutoUpdate&&
+      b.mesh.parent===first.parent&&b.mesh.material===first.material&&b.mesh.matrix.equals(first.matrix)))continue;
+   list[0].mesh.geometry=geometry;
+   for(let i=1;i<list.length;i++){
+    const mesh=list[i].mesh;
+    mesh.visible=false;hidden.push(mesh);
+   }
   }
  }
  function end(){for(const b of batches)b.mesh.geometry=b.source;}
