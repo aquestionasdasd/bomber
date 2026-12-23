@@ -29,24 +29,86 @@ export function stageKey(bytes){
 
 // Never replace the raycast or destruction geometry. The main colour pass
 // borrows a compact index; only a sector transition rewrites its contents.
-export function createSectorView(T,meshes,raw,data){
+// A connected ornament belongs to one cell, including across export tiles.
+// Distances use the nearest possible points of both boxes. A two-metre
+// hysteresis band prevents flicker when walking along a threshold.
+function detailZones(lod){
+ return (lod?.zones||[]).map(([tier,x,y,z])=>({
+  x:x*6+3,y:y*6+3,z:z*6+3,range:[0,12,30,60][tier],far:false,batches:new Set()
+ }));
+}
+function updateDetail(zones,box,enabled){
+ for(const zone of zones){
+  const dx=Math.max(0,zone.x-3.25-box[3],box[0]-zone.x-3.25);
+  const dy=Math.max(0,zone.y-3.25-box[4],box[1]-zone.y-3.25);
+  const dz=Math.max(0,zone.z-3.25-box[5],box[2]-zone.z-3.25);
+  const far=enabled&&dx*dx+dy*dy+dz*dz>(zone.range+(zone.far?0:2))**2;
+  if(far!==zone.far){
+   zone.far=far;
+   for(const b of zone.batches)b.dirty=true;
+  }
+ }
+}
+function splitDetails(b,parts,lod,zones){
+ const tagged=[];
+ let offset=0;
+ for(const part of parts){
+  const list=lod.parts[part.offset]||[];
+  for(let i=0;i<list.length;i+=3){
+   const zone=zones[list[i+2]];
+   zone.batches.add(b);
+   tagged.push({start:offset+list[i],end:offset+list[i+1],zone});
+  }
+  offset+=part.len;
+ }
+ if(!tagged.length)return;
+ const runs=[];
+ let i=0;
+ for(const {start,end,id} of b.runs){
+  let pos=start;
+  while(i<tagged.length&&tagged[i].start<end){
+   const tag=tagged[i];
+   if(pos<tag.start)runs.push({start:pos,end:tag.start,id});
+   runs.push({start:Math.max(pos,tag.start),end:Math.min(end,tag.end),id,zone:tag.zone});
+   pos=tag.end;
+   if(pos>end)break;
+   i++;
+  }
+  if(pos<end)runs.push({start:pos,end,id});
+ }
+ b.runs=runs;
+}
+export function createSectorView(T,meshes,raw,data,lod,layout){
  if(!data||data.batches!==meshes.length||data.key!==stageKey(raw))return;
+ if(lod?.key!==data.key)lod=null;
+ const zones=detailZones(lod);
  const batches=meshes.map(mesh=>({mesh,source:mesh.geometry,runs:[],active:null}));
  data.ranges.forEach(([batch,spans],id)=>{
   const b=batches[batch];
   for(let i=0;i<spans.length;i+=2)b.runs.push({id,start:spans[i],end:spans[i+1]});
  });
- for(const b of batches){
+ for(const [j,b] of batches.entries()){
   b.runs.sort((a,b)=>a.start-b.start);
+  let next=0;
+  for(const r of b.runs){
+   if(r.start!==next||r.end<=r.start||r.end%3!==0)return;
+   next=r.end;
+  }
+  if(next!==b.source.index.count)return;
+  if(lod)splitDetails(b,layout[j].parts,lod,zones);
   b.source.addEventListener('dispose',()=>{b.view?.dispose();b.view=null;});
  }
  const mask=new Uint8Array(data.ranges.length);
- let previous=null;
- const stats={hiddenTriangles:0,transitions:0,indexBytes:0};
+ let previous=null,allowDetails=null;
+ const stats={hiddenTriangles:0,lodTriangles:0,transitions:0,indexBytes:0};
  function collect(b){
   const {source,runs}=b;
   let removed=0;
-  for(const r of runs)if(mask[r.id])removed+=r.end-r.start;
+  b.detail=0;
+  for(const r of runs)if(mask[r.id]||r.zone?.far){
+   removed+=r.end-r.start;
+   if(!mask[r.id])b.detail+=(r.end-r.start)/3;
+  }
   if(!removed){b.removed=0;b.active=source;return;}
   b.removed=removed/3;
   if(removed===source.index.count){b.active=null;return;}
@@ -58,7 +120,7 @@ export function createSectorView(T,meshes,raw,data){
   }
   const original=source.index.array,index=b.view.index;
   let start=0,n=0;
-  for(const r of runs)if(mask[r.id]){
+  for(const r of runs)if(mask[r.id]||r.zone?.far){
    if(start<r.start){index.array.set(original.subarray(start,r.start),n);n+=r.start-start;}
    start=r.end;
   }
@@ -68,18 +130,20 @@ export function createSectorView(T,meshes,raw,data){
   index.needsUpdate=true;
   b.active=b.view;
  }
- function begin(eye,hidden){
+ function begin(eye,hidden,allow=true){
   const key=sector(eye.x,eye.y,eye.z);
-  if(previous!==key){
+  if(previous!==key||allowDetails!==allow){
+   allowDetails=allow;
    const old=mask.slice();
    mask.fill(0);
    for(const id of data.hidden[key]||[])mask[id]=1;
    if(previous===null)for(const b of batches)b.dirty=true;
    else for(let i=0;i<mask.length;i++)if(old[i]!==mask[i])batches[data.ranges[i][0]].dirty=true;
-   stats.hiddenTriangles=0;stats.transitions++;
+   if(zones.length)updateDetail(zones,sectorBox(key),allow);
+   stats.hiddenTriangles=stats.lodTriangles=0;stats.transitions++;
    for(const b of batches){
     if(b.dirty){collect(b);b.dirty=false;}
-    stats.hiddenTriangles+=b.removed;
+    stats.hiddenTriangles+=b.removed-b.detail;stats.lodTriangles+=b.detail;
    }
    previous=key;
   }

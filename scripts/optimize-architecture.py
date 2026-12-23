@@ -166,6 +166,8 @@ if __name__=='__main__':
             parser.error('keep original exports separate')
         args.output.mkdir(parents=True,exist_ok=True)
     for path in sorted(args.source.glob('*.bin')):
+        if path.name.count('.')>1:  # ancillary route, PVS and LOD bakes
+            continue
         raw=gzip.decompress(path.read_bytes())
         data,before,after=optimize(raw)
         print(path.stem, before, after, f'{100*(1-after/before):.2f}%',len(raw),len(data),flush=True)

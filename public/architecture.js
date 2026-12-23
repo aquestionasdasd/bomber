@@ -21,7 +21,7 @@ const hints={
 };
 const pos=([x,z,y=0])=>({x,z,y});
 const rect=(a,b,c,d)=>[[a,b],[c,b],[c,d],[a,d]];
-const layers=new Map(),routes=new Map(),visibility=new Map();
+const layers=new Map(),routes=new Map(),visibility=new Map(),detail=new Map();
 export function supplyArchitecture(id,bytes){layers.set(id,bytes);}
 async function loadBake(id,kind,signal){
  try{
@@ -30,6 +30,7 @@ async function loadBake(id,kind,signal){
   const data=await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
   if(!signal.aborted){
    if(kind==='routes')routes.set(id,decodeRoutes(data,plans[id]));
+   else if(kind==='lod')detail.set(id,data);
    else visibility.set(id,data);
   }
  }catch{ /* A cache miss or incompatible export uses the exact live builder. */ }
@@ -37,7 +38,7 @@ async function loadBake(id,kind,signal){
 export async function fetchArchitecture(id){
  if(layers.has(id))return;
  const abort=new AbortController();
- const loading=Promise.all(['routes','visibility'].map(kind=>loadBake(id,kind,abort.signal)));
+ const loading=Promise.all(['routes','visibility','lod'].map(kind=>loadBake(id,kind,abort.signal)));
  const r=await fetch(new URL('./architecture/'+id+'.bin',import.meta.url));
  if(!r.ok)throw Error(id+' HTTP '+r.status);
  const raw=await r.arrayBuffer();
@@ -138,7 +139,7 @@ function assemble(T,id,world,targets){
    mesh.name=id+' / architecture '+j;world.add(mesh);meshes.push(mesh);
  }
  if(targets.some(g=>!g.nodes.length))throw Error('Missing bus target mesh '+id);
- if(visibility.has(id))world.sectorView=createSectorView(T,meshes,raw,visibility.get(id));
+ if(visibility.has(id))world.sectorView=createSectorView(T,meshes,raw,visibility.get(id),graphics.economy?detail.get(id):null,batches);
  return batches.length;
 }
 

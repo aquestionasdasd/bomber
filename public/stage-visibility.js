@@ -1,3 +1,4 @@
+import {activateDetail} from './actor-detail.js';
 import {activateBatches} from './rig-batches.js';
 // Merge only fixed opaque slabs. Destructible cover tracks the live mesh separately.
 function join(solids,lo,hi){
@@ -105,24 +106,28 @@ export function drawMatch(renderer,scene,camera,map,bots){
   if(!map.renderWalls?.length||map.world.userData.bomberCollapsed||!map.world.visible){
     renderer.render(scene,camera);return;
   }
-  const hidden=map.renderHidden,shown=map.renderShown??=[];
+  const hidden=map.renderHidden,shown=map.renderShown??=[],restore=map.restoreDetail??=[];
   // Rebuilt static architecture uses baked light; its meshes never cast
   // into the dynamic shadow map. Only borrow their colour-pass indices.
   const view=map.world.sectorView;
   try{
-    view?.begin(camera.position,hidden);
+    const zoomed=camera.fov<75.99||camera.zoom>1;
+    view?.begin(camera.position,hidden,!zoomed);
     for(const bot of bots){
       const g=bot.group;
       if(bot.alive&&g?.visible&&!bot.kit?.knivesActive&&hiddenByWall(map.renderWalls,camera.position,g.position,map.rebuilt?map.minY:undefined)){
         g.visible=false;hidden.push(g);
       }else if(g?.visible&&bot.visual?.drawBatches){
         activateBatches(bot.visual.drawBatches,hidden,shown);
+        if(!zoomed)activateDetail(bot,camera.position,restore);
       }
     }
     drawColour(renderer,scene,camera,map);
   }finally{
     // HUD, the secondary camera and all simulation queries keep the whole roster.
     view?.end();
+    for(const item of restore)item.mesh.geometry=item.levels[0];
+    restore.length=0;
     for(const g of shown)g.visible=false;
     shown.length=0;
     for(const g of hidden)g.visible=true;

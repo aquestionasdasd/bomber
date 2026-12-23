@@ -1,3 +1,4 @@
+import {sphereDetails} from './actor-detail.js';
 import {batchAvatar} from './rig-batches.js';
 import {graphics} from './graphics.js';
 import { createRenkoAvatar } from './renko-avatar.js';
@@ -703,7 +704,7 @@ export function createAgentModel(THREE, { bot = null, team = 'red', variant = 0,
     if(this.userData.character==='veil'&&this.parent.name.endsWith(' / body'))
       for(let i=start;i<hits.length;i++)if(upper.worldToLocal(hitLocal.copy(hits[i].point)).y>=1.46)hits[i].hitZone='head';
   }
-  const drawBatches=[];
+  const drawBatches=[],details=[];
   function registerAvatar(avatar){
     if(bot)avatar.group.traverse(object=>{
       if(!object.isMesh)return;
@@ -713,7 +714,11 @@ export function createAgentModel(THREE, { bot = null, team = 'red', variant = 0,
       object.userData.bot=bot;object.userData.head=headPart;
       object.userData.hitZone=headPart?'head':'body';object.raycast=avatarRaycast;
     });
-    if(bot&&graphics.renderer&&graphics.economy)drawBatches.push(...batchAvatar(THREE,avatar.group));
+    if(bot&&graphics.renderer&&graphics.economy){
+      const batches=batchAvatar(THREE,avatar.group);
+      drawBatches.push(...batches);
+      details.push(...sphereDetails(THREE,avatar.group,batches));
+    }
     enemyRim.register(avatar.group);
   }
 
@@ -1129,6 +1134,6 @@ export function createAgentModel(THREE, { bot = null, team = 'red', variant = 0,
     return true;
   }
   function dispose() { if (disposed) return; disposed = true; group.removeFromParent(); enemyRim.dispose(); for(const b of drawBatches){b.proxy.removeFromParent();b.material.dispose();b.geometry.dispose();} renkoAvatar?.dispose(); sunflowerAvatar?.dispose(); starMascotAvatar?.dispose(); solderAvatar?.dispose(); iagnuAvatar?.dispose(); onoAvatar?.dispose(); grassBlockAvatar?.dispose(); nopeAvatar?.dispose(); duckAvatar?.dispose(); catAvatar?.dispose();carAvatar?.dispose();nobiAvatar?.dispose();japanAvatar?.dispose();capAvatar?.dispose();urchinAvatar?.dispose();onnaraAvatar?.dispose(); knifeFan?.dispose(); kit.dispose(); finishes.release(); }
-  return { group, head, drawBatches, meshes: kit.meshes, muzzle, armL: leftArm.root, armR: rightArm.root,
+  return { group, head, drawBatches, sphereDetails:details, meshes: kit.meshes, muzzle, armL: leftArm.root, armR: rightArm.root,
     legL: leftLeg.root, legR: rightLeg.root, ownedMaterials, update, dispose, rebindRound };
 }
