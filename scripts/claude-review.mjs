@@ -47,7 +47,7 @@ export function review(file, run=invoke) {
   try {
     const auth=run(['auth','status','--json'],{cwd,timeout:30000});
     if (auth.status!==0 || !JSON.parse(auth.stdout).loggedIn) throw Error('Claude Code にログインしてください。');
-    const args=['--print','--output-format','json','--restricted','--no-chrome','--strict-mcp-config',
+    const args=['--print','--model','claude-opus-5-6','--effort','high','--output-format','json','--restricted','--no-chrome','--strict-mcp-config',
       '--permission-mode','dontAsk','--disable-slash-commands','--no-session-persistence','--tools','','--system-prompt',system];
     const res=run(args,{cwd,input,timeout:480000,maxBuffer:2**22});
     if (res.status!==0) throw Error('Claude Code がレビューを完了できませんでした。終了コード '+res.status);
@@ -57,8 +57,10 @@ export function review(file, run=invoke) {
     if (reply.is_error || !['PASS','REQUEST_CHANGES','NEEDS_EVIDENCE'].includes(status)) {
       throw Error('レビュー結果を判定できませんでした。合格扱いにはしません。');
     }
+    const models=Object.keys(reply.modelUsage||{});
+    if(!models.includes('claude-opus-5-6'))throw Error('Claude Opus 5.6 の使用を確認できませんでした。');
     writeFileSync(target,body+'\n',{flag:'wx'});
-    return {status,target,models:Object.keys(reply.modelUsage||{})};
+    return {status,target,models,effort:'high'};
   } finally {
     // Remove only the empty directory we created. Never delete CLI files recursively.
     try { rmdirSync(cwd); } catch {}

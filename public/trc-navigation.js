@@ -3,7 +3,7 @@ import {TRC_LADDERS} from './trc-layout.js';
 
 // A layered graph: ground, tread tops, gallery floors and crouched ducts can
 // occupy the same XZ. Only explicit ladder edges connect disjoint elevations.
-export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7}={}){
+export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7,capture}={}){
  const bounds=map.bounds;
  // Build a reusable intact graph even on a late join. A bus only removes
  // obstacles, so these edges stay safe through breaks and round resets.
@@ -102,28 +102,41 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
   }
   return Math.abs(y-by)<.19;
  }
- for(let z=bounds.minZ+.5;z<bounds.maxZ;z+=step)for(let x=bounds.minX+.5;x<bounds.maxX;x+=step){const ids=[];for(const y of map.walkHeights(x,z)){if(!isWalkable(x,z,y))continue;const id=nodes.length;nodes.push({x,z,y,crouch:!!map.ductAt(x,z,y),id});edges.push([]);ids.push(id);}if(ids.length)cells.set(key(x,z),ids);}
- function connect(a,b,extra={}){const p=nodes[a],q=nodes[b];const cost=Math.hypot(p.x-q.x,p.z-q.z,p.y-q.y)*(p.crouch||q.crouch?3:1)+ (extra.ladder?4:0);edges[a].push({id:b,cost,...extra});edges[b].push({id:a,cost,...extra});}
- for(const p of nodes)for(const [dx,dz]of [[1,0],[0,1],[1,1],[-1,1]])for(const id of cells.get(key(p.x+dx,p.z+dz))||[]){const q=nodes[id];if(Math.abs(q.y-p.y)<=maxNeighbourRise&&clearSegment(p.x,p.z,q.x,q.z,p.y,q.y))connect(p.id,id);}
- // Exact endpoints preserve narrow hatches which do not fall on the grid.
- for(const l of ladders){const bottom={x:l.x,z:l.z,y:0},top={...l.exit};const ids=[];for(const p of [bottom,top]){const id=nodes.length;nodes.push({...p,id,crouch:true});edges.push([]);for(const q of nodes.slice(0,id))if(Math.hypot(p.x-q.x,p.z-q.z)<1.8&&Math.abs(p.y-q.y)<.19&&clearSegment(p.x,p.z,q.x,q.z,p.y,q.y))connect(id,q.id);ids.push(id);}connect(ids[0],ids[1],{ladder:l.id});}
- // A deliberate one-way heaven drop cannot create a reverse wall-climbing edge.
- for(const drop of map.drops||[]){const ids=[];for(const p of [drop.from,drop.to]){const id=nodes.length;nodes.push({...p,id,crouch:false});edges.push([]);for(const q of nodes.slice(0,id))if(Math.hypot(p.x-q.x,p.z-q.z)<1.8&&Math.abs(p.y-q.y)<.19&&clearSegment(p.x,p.z,q.x,q.z,p.y,q.y))connect(id,q.id);ids.push(id);}edges[ids[0]].push({id:ids[1],cost:Math.hypot(drop.from.x-drop.to.x,drop.from.y-drop.to.y,drop.from.z-drop.to.z),drop:drop.id});}
+ // Same topology and tie order as the live builder. Only load an intact,
+ // matching full-size export. Debris and doors still use the current collision index.
  const gateEdges=new Set();
- for(const gate of map.gates||[]){
-  const nodeAt=p=>cells.get(key(p.x,p.z))?.find(id=>Math.abs(nodes[id].y-p.y)<.01);
-  const start=nodeAt(gate.entry),end=nodeAt(gate.exit);
-  if(start!==undefined&&end!==undefined)edges[start].push({id:end,cost:1,gate:gate.id});
- }
- // Consecutive searches visit thousands of the same edges. Pack them once
- // in their original neighbour order; special traversals keep their metadata.
- const offsets=new Int32Array(nodes.length+1);
- for(let i=0;i<nodes.length;i++)offsets[i+1]=offsets[i]+edges[i].length;
- const dest=new Int32Array(offsets[nodes.length]),weight=new Float64Array(dest.length),special=new Map();
- for(let i=0;i<nodes.length;i++)for(let j=0;j<edges[i].length;j++){
-  const e=edges[i][j],k=offsets[i]+j;dest[k]=e.id;weight[k]=e.cost;
-  if(e.ladder||e.drop)special.set(k,e.ladder?{ladder:e.ladder}:{drop:e.drop});
-   if(e.gate){gateEdges.add(k);special.set(k,{gate:e.gate});}
+ const baked=map.rebuilt&&maxNeighbourRise===.72&&ladders===map.ladders&&
+  map.routeBake&&['minX','minZ','maxX','maxZ'].every(k=>bounds[k]===map.routeBake.bounds[k])?map.routeBake:null;
+ let offsets,dest,weight,special;
+ if(baked){
+  for(const p of baked.nodes)nodes.push(p);
+  ({offsets,dest,weight}=baked);
+  special=new Map(baked.special);
+  for(const [k,edge] of special)if(edge.gate)gateEdges.add(k);
+ }else{
+  for(let z=bounds.minZ+.5;z<bounds.maxZ;z+=step)for(let x=bounds.minX+.5;x<bounds.maxX;x+=step){const ids=[];for(const y of map.walkHeights(x,z)){if(!isWalkable(x,z,y))continue;const id=nodes.length;nodes.push({x,z,y,crouch:!!map.ductAt(x,z,y),id});edges.push([]);ids.push(id);}if(ids.length)cells.set(key(x,z),ids);}
+  function connect(a,b,extra={}){const p=nodes[a],q=nodes[b];const cost=Math.hypot(p.x-q.x,p.z-q.z,p.y-q.y)*(p.crouch||q.crouch?3:1)+ (extra.ladder?4:0);edges[a].push({id:b,cost,...extra});edges[b].push({id:a,cost,...extra});}
+  for(const p of nodes)for(const [dx,dz]of [[1,0],[0,1],[1,1],[-1,1]])for(const id of cells.get(key(p.x+dx,p.z+dz))||[]){const q=nodes[id];if(Math.abs(q.y-p.y)<=maxNeighbourRise&&clearSegment(p.x,p.z,q.x,q.z,p.y,q.y))connect(p.id,id);}
+  // Exact endpoints preserve narrow hatches which do not fall on the grid.
+  for(const l of ladders){const bottom={x:l.x,z:l.z,y:0},top={...l.exit};const ids=[];for(const p of [bottom,top]){const id=nodes.length;nodes.push({...p,id,crouch:true});edges.push([]);for(const q of nodes.slice(0,id))if(Math.hypot(p.x-q.x,p.z-q.z)<1.8&&Math.abs(p.y-q.y)<.19&&clearSegment(p.x,p.z,q.x,q.z,p.y,q.y))connect(id,q.id);ids.push(id);}connect(ids[0],ids[1],{ladder:l.id});}
+  // A deliberate one-way heaven drop cannot create a reverse wall-climbing edge.
+  for(const drop of map.drops||[]){const ids=[];for(const p of [drop.from,drop.to]){const id=nodes.length;nodes.push({...p,id,crouch:false});edges.push([]);for(const q of nodes.slice(0,id))if(Math.hypot(p.x-q.x,p.z-q.z)<1.8&&Math.abs(p.y-q.y)<.19&&clearSegment(p.x,p.z,q.x,q.z,p.y,q.y))connect(id,q.id);ids.push(id);}edges[ids[0]].push({id:ids[1],cost:Math.hypot(drop.from.x-drop.to.x,drop.from.y-drop.to.y,drop.from.z-drop.to.z),drop:drop.id});}
+  for(const gate of map.gates||[]){
+   const nodeAt=p=>cells.get(key(p.x,p.z))?.find(id=>Math.abs(nodes[id].y-p.y)<.01);
+   const start=nodeAt(gate.entry),end=nodeAt(gate.exit);
+   if(start!==undefined&&end!==undefined)edges[start].push({id:end,cost:1,gate:gate.id});
+  }
+  // Consecutive searches visit thousands of the same edges. Pack them once
+  // in their original neighbour order; special traversals keep their metadata.
+  offsets=new Int32Array(nodes.length+1);
+  for(let i=0;i<nodes.length;i++)offsets[i+1]=offsets[i]+edges[i].length;
+  dest=new Int32Array(offsets[nodes.length]);weight=new Float64Array(dest.length);special=new Map();
+  for(let i=0;i<nodes.length;i++)for(let j=0;j<edges[i].length;j++){
+   const e=edges[i][j],k=offsets[i]+j;dest[k]=e.id;weight[k]=e.cost;
+   if(e.ladder||e.drop)special.set(k,e.ladder?{ladder:e.ladder}:{drop:e.drop});
+    if(e.gate){gateEdges.add(k);special.set(k,{gate:e.gate});}
+  }
+  capture?.({nodes,offsets:[...offsets],dest:[...dest],weight:[...weight],special:[...special],bounds});
  }
  // Check endpoints, connectors and direct shortcuts against live debris state.
  if(map.destruction){collision=map.collision;segmentRevision=-1;}
@@ -156,6 +169,9 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
  // Remember the final, smoothed points as well as the grid path. Never
  // hand cached arrays/points to callers (advance shifts the first point).
  const complete=new Map();
+ const openings=baked?new Map(baked.openings):null;
+ const intactRevision=map.collision.revision;
+ const pristine=!map.destruction||[...map.destruction.damageable].every(c=>map.colliders.includes(c)&&!c.disabled);
  let completeRevision=-1,completeCollapsed=false;
  function path(ax,az,bx,bz,ay=0,by=0,useGates=false){
   if(!map.rebuilt)return solve(ax,az,bx,bz,ay,by,useGates);
@@ -164,7 +180,7 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
    complete.clear();completeRevision=revision;completeCollapsed=state;
   }
   const id=[ax,az,ay,bx,bz,by,useGates&&gateEdges.size?1:0].join(',');
-  const saved=complete.get(id);
+  const saved=complete.get(id)||(pristine&&!state&&revision===intactRevision&&openings?.get(id));
   if(saved)return saved.map(p=>({...p}));
   const result=solve(ax,az,bx,bz,ay,by,useGates);
   if(result.length>1){
@@ -172,6 +188,12 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
    complete.set(id,result.map(p=>({...p})));
   }
   return result;
+ }
+ function known(ax,az,bx,bz,ay,by,useGates){
+  const id=[ax,az,ay,bx,bz,by,useGates&&gateEdges.size?1:0].join(',');
+  const revision=map.collision.revision;
+  if(revision===completeRevision&&!!map.world.userData.bomberCollapsed===completeCollapsed&&complete.has(id))return true;
+  return pristine&&!map.world.userData.bomberCollapsed&&revision===intactRevision&&openings?.has(id);
  }
  function solve(ax,az,bx,bz,ay,by,useGates){
   const a=nearest(ax,az,ay),b=nearest(bx,bz,by);if(!a||!b)return [];
@@ -230,5 +252,6 @@ export function createTrcNavigation(map,{ladders=TRC_LADDERS,maxNeighbourRise=.7
   }
   return out;
  }
+ if(baked)return {path,known,nearest,isWalkable,clearSegment,layered:true,nodeCount:nodes.length};
  return {path,nearest,isWalkable,clearSegment,layered:true,nodeCount:nodes.length};
 }

@@ -63,7 +63,7 @@ export function floorLookup(rects) {
   }
   return (x,z) => cells.get(key(Math.floor(x/4),Math.floor(z/4))) || empty;
 }
-export function createCollisionIndex(colliders, cellSize = 20) {
+export function createCollisionIndex(colliders, cellSize = 20, initialGrid) {
   cellSize = Number.isFinite(cellSize) && cellSize > 0 ? cellSize : 20;
   const buckets = new Map(), geometry = new WeakMap();
   let indexedLength = -1, indexedTail, revision = 0;
@@ -73,6 +73,10 @@ export function createCollisionIndex(colliders, cellSize = 20) {
   function refresh() {
     if (indexedLength === colliders.length && indexedTail === colliders.at(-1)) return;
     buckets.clear(); indexedLength = colliders.length; indexedTail = colliders.at(-1); revision++;
+    if(revision===1&&initialGrid&&initialGrid.size===cellSize&&initialGrid.count===indexedLength){
+      for(const [key,ids] of initialGrid.cells)buckets.set(key,ids.map(id=>colliders[id]));
+      return;
+    }
     for (const c of colliders) {
       for (let z = Math.floor(c.minZ / cellSize); z <= Math.floor(c.maxZ / cellSize); z++) {
         for (let x = Math.floor(c.minX / cellSize); x <= Math.floor(c.maxX / cellSize); x++) {
@@ -212,5 +216,10 @@ export function createCollisionIndex(colliders, cellSize = 20) {
     return true;
   }
   refresh();
-  return { query, blocked, segmentClear, rayClear, overlaps, invalidate() { indexedLength=-1; refresh(); }, get revision() { refresh(); return revision; } };
+  function exportGrid(){
+    refresh();
+    const ids=new Map(colliders.map((c,i)=>[c,i]));
+    return {size:cellSize,count:indexedLength,cells:[...buckets].map(([k,row])=>[k,row.map(c=>ids.get(c))])};
+  }
+  return { exportGrid, query, blocked, segmentClear, rayClear, overlaps, invalidate() { indexedLength=-1; refresh(); }, get revision() { refresh(); return revision; } };
 }

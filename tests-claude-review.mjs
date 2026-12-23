@@ -22,6 +22,8 @@ try {
     for(const flag of ['--restricted','--strict-mcp-config','--no-session-persistence','--no-chrome','--disable-slash-commands'])assert.ok(args.includes(flag));
     assert.equal(args[args.indexOf('--tools')+1],'');
     assert.equal(args[args.indexOf('--permission-mode')+1],'dontAsk');
+    assert.equal(args[args.indexOf('--model')+1],'claude-opus-5-6');
+    assert.equal(args[args.indexOf('--effort')+1],'high');
     assert.equal(opts.input,request);
     assert.ok(!args.includes(request));
     return {status:0,stdout:JSON.stringify(reply)};
@@ -29,10 +31,11 @@ try {
   assert.throws(()=>review(file,()=>({status:1})),/ログイン/);
   assert.throws(()=>review(file,mock({is_error:true,result:'PASS'})),/判定/);
   assert.throws(()=>review(file,mock({result:'maybe PASS'})),/判定/);
+  assert.throws(()=>review(file,mock({result:'PASS'})),/Opus/);
   assert.equal(existsSync(out),false);
   for(const status of ['NEEDS_EVIDENCE','REQUEST_CHANGES','PASS']){
     const result=status+'\nReview only';
-    assert.equal(review(file,mock({result})).status,status);
+    assert.equal(review(file,mock({result,modelUsage:{'claude-opus-5-6':{}}})).status,status);
     assert.equal(readFileSync(out,'utf8'),result+'\n');
     assert.throws(()=>review(file,never),/レビュー済み/);
     unlinkSync(out);

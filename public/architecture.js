@@ -2,7 +2,9 @@ import womb from './architecture/womb.js';
 import trc from './architecture/trc.js';
 import hashimoto from './architecture/hashimoto.js';
 import hirakata from './architecture/hirakata.js';
-import {createCollisionIndex,rampHeight} from './collision.js';
+import {createCollisionIndex} from './collision.js';
+import {walkSurface} from './walk-surface.js';
+import {decodeRoutes} from './route-data.js';
 import {createTrcTraversal} from './trc-traversal.js';
 import {createBusModels,createTrafficClock,ovalRoute} from './bus-traffic.js';
 import {createBusDestruction} from './bus-destruction.js';
@@ -18,15 +20,28 @@ const hints={
 };
 const pos=([x,z,y=0])=>({x,z,y});
 const rect=(a,b,c,d)=>[[a,b],[c,b],[c,d],[a,d]];
-const layers=new Map();
+const layers=new Map(),routes=new Map();
 export function supplyArchitecture(id,bytes){layers.set(id,bytes);}
+async function loadRoutes(id,signal){
+ try{
+  const r=await fetch(new URL('./architecture/'+id+'.routes.bin',import.meta.url),{signal});
+  if(!r.ok)return;
+  const data=await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
+  if(!signal.aborted)routes.set(id,decodeRoutes(data,plans[id]));
+ }catch{ /* A cache miss or incompatible export uses the exact live builder. */ }
+}
 export async function fetchArchitecture(id){
  if(layers.has(id))return;
+ const abort=new AbortController();
+ const loading=loadRoutes(id,abort.signal);
  const r=await fetch(new URL('./architecture/'+id+'.bin',import.meta.url));
  if(!r.ok)throw Error(id+' HTTP '+r.status);
  const raw=await r.arrayBuffer();
  const zipped=new Uint8Array(raw)[0]===31;
  supplyArchitecture(id,zipped?await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():raw);
+ let timer;
+ try{await Promise.race([loading,new Promise(resolve=>{timer=setTimeout(resolve,350);})]);}
+ finally{clearTimeout(timer);abort.abort();}
 }
 
 function architectureBatches(reader,id){
@@ -196,7 +211,7 @@ export function createRebuilt(T,scene,id){
  const [sx,sz,step]=({womb:[-6.6,27,1.15],trc:[-9,61,2.2],hashimoto:[0,63,2.5],hirakata:[0,70,2.4]})[id];
  const rangeArea={spawn:{x:sx,z:sz,y:0,yaw:0},
    targets:[-1,1,0,-2,2].map((n,i)=>({x:sx+n*step,y:0,z:sz-(club?6:8)+i%2}))};
- const collision=createCollisionIndex(colliders,5);
+ const collision=createCollisionIndex(colliders,5,routes.get(id)?.grid);
  const count=assemble(T,id,world,targets);
  // The flat floor survives the collapse even when one batch contains both
  // the pavement and a load-bearing wall.
@@ -214,21 +229,7 @@ export function createRebuilt(T,scene,id){
    renderLighting:club?{hemisphere:1.38,sun:1.15}:{hemisphere:1.65,sun:2.5},
    stats:{mode:'arena',width,depth,area:width*depth,sites:2,routes:plan.lanes.length,collisionShapes:colliders.length,renderBatches:count},
    floorBaseAt(x,z){return id==='trc'&&!world.userData.bomberCollapsed&&x>=36&&z>=-28&&z<=28?-4:0;},
-   ductAt(x,z,y){return !world.userData.bomberCollapsed&&plan.ducts.some(([a,b,c,d,f])=>x>=a-.35&&x<=c+.35&&z>=b-.48&&z<=d+.48&&Math.abs(f-y)<.3);},
-   walkHeights(x,z){
-     if(world.userData.bomberCollapsed)return [0];
-     const ys=[];
-     for(const c of collision.query(x,z,0)){
-       if(c.kind!=='surface'&&!c.movementRamp||!collision.overlaps(c,x,z,0))continue;
-       const y=c.movementRamp?rampHeight(c.movementRamp,x,z):c.height;
-       if(!ys.includes(y))ys.push(y);
-       if(c.movementRamp){
-         const top=c.movementRamp.base+c.movementRamp.height;
-         if(top-y<=.22&&!ys.includes(top))ys.push(top);
-       }
-     }
-     return ys;
-   }
+   ...walkSurface(world,collision,plan.ducts),ducts:plan.ducts,routeBake:routes.get(id)
  };
  if(club)map.gates=plan.gates.map(([id,a,b])=>({id,entry:pos(a),exit:pos(b),entranceWall:{...pos(a),z:a[1]-.6},exitWall:pos(b),yaw:Math.PI,from:id==='lift'?1:4,to:id==='lift'?3:2}));
  if(id==='trc'){

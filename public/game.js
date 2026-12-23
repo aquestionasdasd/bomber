@@ -1,3 +1,4 @@
+import {preparePlanner} from './route-planner.js';
 import { createShaderWarmup } from './shader-warmup.js';
 import { createFrameProbe } from './frame-probe.js';
 import { occlusionWalls, drawMatch } from './stage-visibility.js';
@@ -3619,6 +3620,7 @@ function prewarmBotRoutes(){
 function updateBots(dt){
   const cfg=levels.hard;
   if(!isGuest())navigation.updateTraffic?.(elapsed);
+  if(map.routeBake&&match?.phase==='buy'&&!isGuest())preparePlanner(map,navigation,match);
   if(!isGuest()&&match?.phase==='buy'&&map.layeredNavigation)prewarmBotRoutes();
   if(!isGuest()&&match?.phase==='buy'&&map.id==='trc'&&!exploring&&!map.layeredNavigation)prewarmBotRoutes();
   const actors=[player,...bots];
@@ -3734,7 +3736,10 @@ function updateBots(dt){
        (layeredMovement()&&Math.abs((bot.goal.y||0)-(safe.y||0))>1)||bot.pathIntent!==intent){
       const investigate=map.rebuilt&&map.id==='womb'&&(intent==='heard'||intent==='search')&&
         Math.abs((bot.y||0)-(safe.y||0))>1;
-      if(investigate&&!tactics.investigations.claim(bot,previous)){
+      // undefined = synchronous fallback, null = worker still computing.
+      const leg=navigation.planLeg?.(bot,safe,intent,previous);
+      if(leg===null||(leg===undefined&&investigate&&!tactics.investigations.claim(bot,previous))){
+        if(leg===null&&bot.pathIntent!==intent)return false;
         // Continue an existing ordinary walking leg. Do not take a portal,
         // drop or ladder for an old objective, or consume its destination.
         const next=bot.path?.[0];
@@ -3742,7 +3747,7 @@ function updateBots(dt){
            Math.hypot(bot.x-next.x,bot.z-next.z,(bot.y||0)-(next.y||0))<.06)return false;
         bot.pathTime=0;
       }else{
-        bot.path=intent==='bus-escape'?[safe]:navigation.path(bot.x,bot.z,safe.x,safe.z,bot.y||0,safe.y||0,!!map.gates);
+        bot.path=leg??(intent==='bus-escape'?[safe]:navigation.path(bot.x,bot.z,safe.x,safe.z,bot.y||0,safe.y||0,!!map.gates));
         bot.pathTime=.8+Math.random()*.15;bot.goal=safe;bot.pathIntent=intent;
       }
     }
@@ -5539,6 +5544,7 @@ if(renderExperiments.get('frameProbe')==='1'){
     try{draw();}
     finally{probe.endDraw();}
   };
+  window.qaLatency=()=>({routes:navigation.workerStats});
   frame=function(now){
     probe.beginFrame(now);
     try{runFrame(now);}
