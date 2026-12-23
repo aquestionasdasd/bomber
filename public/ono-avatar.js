@@ -1,9 +1,10 @@
+import {readAvatarGeometry} from './avatar-preparation.js';
 // A dressed doll-like visible skin. Gameplay continues to use the unmodified
 // tactical rig and hit proxies; cosmetic hair, face and clothing never raycast.
 import {avatarPixels} from './avatar-surfaces.js';
 const caches=new WeakMap();
 
-function acquireAssets(THREE){
+export function acquireAssets(THREE){
   let cache=caches.get(THREE);
   if(!cache){
     const geometries=new Set(),materials=new Map(),textures=new Set(),templates=[],chunks=new Map(),transform=new THREE.Object3D();
@@ -50,6 +51,7 @@ function acquireAssets(THREE){
       if(Math.abs(x)<.012&&Math.abs(y+.078)<.0014)ink([236,176,173],.6);
       d[i]=color[0];d[i+1]=color[1];d[i+2]=color[2];d[i+3]=Math.round(alpha*255);
     });face.colorSpace=THREE.SRGBColorSpace;const faceMaterial=new THREE.MeshStandardMaterial({map:face,transparent:true,depthWrite:false,roughness:.9,polygonOffset:true,polygonOffsetFactor:-1});faceMaterial.name='Ono finish / face painting';materials.set('face',faceMaterial);
+    if(!readAvatarGeometry(THREE,'ono',geometries,templates)){
     function part(frame,material,geometry,p=[0,0,0],s=[1,1,1],r=[0,0,0],label=''){
       transform.position.set(...p);transform.scale.set(...s);transform.rotation.set(r[0]||0,r[1]||0,r[2]||0);transform.updateMatrix();const g=geometry.index?geometry.toNonIndexed():geometry.clone();g.applyMatrix4(transform.matrix);geometry.dispose();const key=`${frame}|${material}`;if(!chunks.has(key))chunks.set(key,{frame,material,label,parts:[]});const chunk=chunks.get(key);if(label&&!chunk.label.includes(label))chunk.label+=(chunk.label?' / ':'')+label;chunk.parts.push(g);
     }
@@ -116,6 +118,7 @@ function acquireAssets(THREE){
         const posed=g.clone(),positions=posed.getAttribute('position');for(let i=0;i<positions.count;i++){const y=positions.getY(i),z=positions.getZ(i);if(y>=.45&&y<.88){const t=THREE.MathUtils.clamp((.88-y)/.43,0,1),fold=t*t*(3-2*t),front=THREE.MathUtils.smoothstep(z,-.04,.12);positions.setZ(i,z+.11*fold*front);}}posed.computeVertexNormals();g.morphAttributes.position=[positions.clone()];g.morphAttributes.normal=[posed.getAttribute('normal').clone()];posed.dispose();
       }
       g.computeBoundingBox();g.computeBoundingSphere();geometries.add(g);templates.push({frame:chunk.frame,material:chunk.material,geometry:g,label:chunk.label});
+    }
     }
     cache={references:0,geometries,materials,textures,templates};caches.set(THREE,cache);
   }

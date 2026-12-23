@@ -1,8 +1,9 @@
+import {readAvatarGeometry} from './avatar-preparation.js';
 // Hand-drawn serif outlines form the character itself; no font, image asset or
 // tactical body is visible. The old rig remains the sole gameplay hit surface.
 const caches=new WeakMap();
 
-function acquireAssets(THREE){
+export function acquireAssets(THREE){
   let cache=caches.get(THREE);
   if(!cache){
     const geometries=new Set(),materials=new Map(),templates=[],chunks=new Map(),transform=new THREE.Object3D();
@@ -10,6 +11,7 @@ function acquireAssets(THREE){
     finish('letter face','#d9dc7b',.32,.62);finish('letter bevel','#a69b4e',.39,.72);
     finish('polished gold','#cec878',.34,.64);finish('bronze joint','#776d3e',.48,.68);
     finish('team blue','#6bb7bd',.53,.2);finish('team red','#ce8278',.53,.2);
+    if(!readAvatarGeometry(THREE,'iagnu',geometries,templates)){
     function part(frame,material,geometry,p=[0,0,0],s=[1,1,1],r=[0,0,0],label='',semantic=''){
       transform.position.set(...p);transform.scale.set(...s);transform.rotation.set(r[0]||0,r[1]||0,r[2]||0);transform.updateMatrix();
       const g=geometry.index?geometry.toNonIndexed():geometry.clone();g.applyMatrix4(transform.matrix);geometry.dispose();
@@ -90,6 +92,7 @@ function acquireAssets(THREE){
     for(const chunk of chunks.values()){
       const p=[],n=[],uv=[],c=[];for(const g of chunk.parts){const a=g.getAttribute('position'),b=g.getAttribute('normal'),d=g.getAttribute('uv'),e=g.getAttribute('color');for(let i=0;i<a.count;i++){p.push(a.getX(i),a.getY(i),a.getZ(i));n.push(b.getX(i),b.getY(i),b.getZ(i));uv.push(d?d.getX(i):0,d?d.getY(i):0);c.push(e.getX(i),e.getY(i),e.getZ(i));}g.dispose();}
       const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(n,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('color',new THREE.Float32BufferAttribute(c,3));g.computeBoundingBox();g.computeBoundingSphere();geometries.add(g);templates.push({frame:chunk.frame,material:chunk.material,geometry:g,label:chunk.label});
+    }
     }
     cache={references:0,geometries,materials,templates};caches.set(THREE,cache);
   }

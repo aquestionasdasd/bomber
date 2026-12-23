@@ -1,8 +1,9 @@
+import {readAvatarGeometry} from './avatar-preparation.js';
 // A visible mascot skin over the unchanged tactical hit rig. All assets are
 // shared by owners; limbs borrow the same IK matrices as the tactical model.
 const caches = new WeakMap();
 
-function acquireAssets(THREE) {
+export function acquireAssets(THREE) {
   let cache=caches.get(THREE);
   if(!cache){
     const geometries=new Set(),materials=new Map(),textures=new Set(),templates=[],chunks=new Map(),transform=new THREE.Object3D();
@@ -24,6 +25,7 @@ function acquireAssets(THREE) {
     const nap=new THREE.DataTexture(data,size,size);nap.name='Star mascot surface / fine felt';nap.wrapS=nap.wrapT=THREE.RepeatWrapping;
     nap.repeat.set(3,3);nap.magFilter=THREE.LinearFilter;nap.minFilter=THREE.LinearMipmapLinearFilter;nap.generateMipmaps=true;nap.anisotropy=8;nap.needsUpdate=true;textures.add(nap);
     for(const id of ['cream','brown','innerEar']){materials.get(id).bumpMap=nap;materials.get(id).bumpScale=id==='brown'?.00045:.00025;}
+    if(!readAvatarGeometry(THREE,'star-mascot',geometries,templates)){
     function part(frame,material,geometry,p=[0,0,0],s=[1,1,1],r=[0,0,0],label='',semantic=''){
       transform.position.set(...p);transform.scale.set(...s);transform.rotation.set(r[0]||0,r[1]||0,r[2]||0);transform.updateMatrix();
       const g=geometry.index?geometry.toNonIndexed():geometry.clone();g.applyMatrix4(transform.matrix);geometry.dispose();
@@ -118,6 +120,7 @@ function acquireAssets(THREE) {
       for(const g of chunk.parts){const a=g.getAttribute('position'),b=g.getAttribute('normal'),c=g.getAttribute('uv'),d=g.getAttribute('color');for(let i=0;i<a.count;i++){p.push(a.getX(i),a.getY(i),a.getZ(i));n.push(b.getX(i),b.getY(i),b.getZ(i));uv.push(c?c.getX(i):0,c?c.getY(i):0);colors.push(d.getX(i),d.getY(i),d.getZ(i));}g.dispose();}
       const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(n,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.computeBoundingBox();g.computeBoundingSphere();geometries.add(g);
       templates.push({frame:chunk.frame,material:chunk.material,geometry:g,label:chunk.label});
+    }
     }
     cache={references:0,geometries,materials,textures,templates};caches.set(THREE,cache);
   }

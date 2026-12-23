@@ -2,6 +2,11 @@
 // Generated heads are visible hit surfaces; weapon grips and original body proxies stay in agent-model.js.
 import {SOLDER_IDOL_META,SOLDER_IDOL_DATA} from './solder-idol-asset.js';
 const caches=new WeakMap();
+function decodeIdol(text){
+  const binary=atob(text),out=new Uint8Array(binary.length);
+  for(let i=0;i<out.length;i++)out[i]=binary.charCodeAt(i);
+  return out;
+}
 
 function acquireAssets(THREE){
   let cache=caches.get(THREE);
@@ -11,7 +16,7 @@ function acquireAssets(THREE){
     finish('skin',.84);finish('idol',.86);finish('detail',.55);
     const lens=new THREE.MeshPhysicalMaterial({color:'#ffffff',roughness:.3,metalness:0,transparent:false,opacity:1,depthWrite:true,clearcoat:.45,clearcoatRoughness:.2,side:THREE.DoubleSide});lens.name='Solder avatar finish / opaque white lens';materials.set('lens',lens);
     const teamBlue=new THREE.MeshStandardMaterial({color:'#62adb8',roughness:.75}),teamRed=new THREE.MeshStandardMaterial({color:'#c77870',roughness:.75});teamBlue.name='Solder avatar finish / team blue';teamRed.name='Solder avatar finish / team red';materials.set('teamBlue',teamBlue);materials.set('teamRed',teamRed);
-    const bytes=Uint8Array.from(atob(SOLDER_IDOL_DATA),c=>c.charCodeAt(0));
+    const bytes=typeof Uint8Array.fromBase64==='function'?Uint8Array.fromBase64(SOLDER_IDOL_DATA):decodeIdol(SOLDER_IDOL_DATA);
     if(SOLDER_IDOL_META.version!==1||bytes.byteLength!==SOLDER_IDOL_META.bytes)throw new Error('Invalid solder avatar asset');
     const array=(entry)=>{
       const Type=entry.type==='f'?Float32Array:entry.type==='H'?Uint16Array:entry.type==='I'?Uint32Array:null;

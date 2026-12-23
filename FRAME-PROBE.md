@@ -7,11 +7,13 @@
 ```sh
 node scripts/bake-routing.mjs
 node scripts/bake-visibility.mjs
+node scripts/bake-avatar-geometry.mjs
 blender --background --factory-startup --disable-autoexec -t 4 --python-exit-code 1 -P scripts/bake-lod.py
 npm run check:latency
 blender --background --factory-startup --disable-autoexec -t 4 --python-exit-code 1 -P scripts/bake-lod.py -- --check
 ```
 
+- キャラクターの生成時に重い5種の形状を `node scripts/bake-avatar-geometry.mjs` で `public/avatars` に保存する。元データを変更した場合に再生成する。通常の起動では任意の先読みとして取得し、データが未着の場合はその場で元の形状を組み立てる。`--check` を付けると保存済みのファイルと生成元、復元後の頂点配列、変形、境界を照合する。配信キャッシュを長期間維持する場合は形状変更時にファイル名の版も更新する。
 - 経路グラフと定番の初動経路を事前計算し、新たな長距離経路は Web Worker へ送る。緊急時、衝突形状の変更後、結果の遅延時などはメイン側の計算に戻る。同期処理は残る。
 - 固定建築の陰で区画内のどこからも見えない部分を事前に調べる。視点が区画をまたぐ時に、影響を受けるメッシュの描画インデックスを更新する。破壊物は個別に復元できる状態を保つ。データが未取得の場合は元の描画を使う。
 - 軽量設定では遠方の小さな装飾を段階的に省略し、キャラクターの一部の球面を簡略化する。ズーム中は元の詳細度を使う。通常視点の描画後に形状を戻し、ヒット判定や別カメラに使い回さない。

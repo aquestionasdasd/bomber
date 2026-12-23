@@ -1,9 +1,10 @@
+import {readAvatarGeometry} from './avatar-preparation.js';
 // Owner's right-hand reference: yellow bob, cat ears, spiral eyes and a blue
 // padded jacket. Abilities live in the gameplay modules; this rig is cosmetic.
 import {avatarPixels} from './avatar-surfaces.js';
 const caches = new WeakMap();
 
-function acquireAssets(T) {
+export function acquireAssets(T) {
   let cache = caches.get(T);
   if (!cache) {
     const materials = new Map(), geometries = new Set(), textures = new Set(), chunks = new Map(), templates = [];
@@ -64,6 +65,7 @@ function acquireAssets(T) {
     });
     const patchMaterial=new T.MeshStandardMaterial({map:badge,transparent:true,depthWrite:false,roughness:.95});
     patchMaterial.name='Renko finish / cat patch';materials.set('patch',patchMaterial);
+    if(!readAvatarGeometry(T,'renko',geometries,templates)){
     function part(frame, material, geometry, p=[0,0,0], s=[1,1,1], r=[0,0,0], label='') {
       transform.position.set(...p);transform.scale.set(...s);transform.rotation.set(...r);transform.updateMatrix();
       const g=geometry.index?geometry.toNonIndexed():geometry.clone();g.applyMatrix4(transform.matrix);geometry.dispose();
@@ -168,6 +170,7 @@ function acquireAssets(T) {
         for(let i=0;i<p.count;i++){positions.push(p.getX(i),p.getY(i),p.getZ(i));normals.push(n.getX(i),n.getY(i),n.getZ(i));uv.push(u?u.getX(i):0,u?u.getY(i):0);}g.dispose();}
       const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new T.Float32BufferAttribute(normals,3));geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geometry.computeBoundingBox();geometry.computeBoundingSphere();geometries.add(geometry);
       templates.push({frame:chunk.frame,material:chunk.material,geometry,label:[...chunk.labels].join(' / ')});
+    }
     }
     cache={references:0,materials,geometries,textures,templates};caches.set(T,cache);
   }

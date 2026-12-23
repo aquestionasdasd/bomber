@@ -1,9 +1,10 @@
+import {readAvatarGeometry} from './avatar-preparation.js';
 // The summer avatar is a separate visible skin. The tactical rig remains the
 // authoritative hit proxy, including its unchanged head and weapon attachments.
 import {avatarPixels} from './avatar-surfaces.js';
 const caches = new WeakMap();
 
-function acquireAssets(THREE) {
+export function acquireAssets(THREE) {
   let cache = caches.get(THREE);
   if (!cache) {
     const materials = new Map(), geometries = new Set(), textures = new Set(), templates = [];
@@ -64,6 +65,8 @@ function acquireAssets(THREE) {
     const faceMat=new THREE.MeshStandardMaterial({map:face,transparent:true,depthWrite:false,roughness:.88,polygonOffset:true,polygonOffsetFactor:-1});
     faceMat.name='Sunflower finish / face painting';materials.set('face',faceMat);
     const chunks=new Map(),object=new THREE.Object3D();
+    materials.get('straw').side=THREE.DoubleSide;
+    if(!readAvatarGeometry(THREE,'sunflower',geometries,templates)){
     function part(frame,material,geometry,p=[0,0,0],s=[1,1,1],r=[0,0,0],label=''){
       object.position.set(...p);object.scale.set(...s);object.rotation.set(r[0]||0,r[1]||0,r[2]||0);object.updateMatrix();
       const g=geometry.index?geometry.toNonIndexed():geometry.clone();g.applyMatrix4(object.matrix);geometry.dispose();
@@ -124,7 +127,6 @@ function acquireAssets(THREE) {
       brimUV.push(k/brimSegments,t);
     }
     for(let j=0;j<brimRings;j++)for(let k=0;k<brimSegments;k++){const a=j*(brimSegments+1)+k,b=a+brimSegments+1;brimI.push(a,b,a+1,a+1,b,b+1);}
-    materials.get('straw').side=THREE.DoubleSide;
     const brim=new THREE.BufferGeometry();brim.setAttribute('position',new THREE.Float32BufferAttribute(brimP,3));brim.setAttribute('uv',new THREE.Float32BufferAttribute(brimUV,2));brim.setIndex(brimI);brim.computeVertexNormals();part('head','straw',brim,[0,0,0],[1,1,1],[0,0,0],'woven straw hat brim');
     lathe('head','straw',[[.15,.132,.126],[.18,.134,.126],[.222,.131,.123],[.258,.123,.115],[.285,.106,.100],[.305,.081,.076],[.318,.052,.049],[.324,.025,.023],[.326,0,0]],80,0,'hat crown');
     lathe('head','ribbon',[[.158,.135,.13],[.19,.136,.13],[.198,.134,.129]],48,0,'brown hat ribbon');
@@ -190,6 +192,7 @@ function acquireAssets(THREE) {
       }
       g.computeBoundingBox();g.computeBoundingSphere();geometries.add(g);
       templates.push({frame:chunk.frame,material:chunk.material,geometry:g,label:chunk.label});
+    }
     }
     cache={references:0,materials,geometries,textures,templates};caches.set(THREE,cache);
   }

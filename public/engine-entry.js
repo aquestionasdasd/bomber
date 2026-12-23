@@ -3,7 +3,9 @@ import { aimContext, graphics, renderProfile } from './graphics.js';
 
 import { fetchArchitecture } from './architecture.js';
 import { loadAvatarSurfaces } from './avatar-surfaces.js';
+import {loadAvatarGeometry} from './avatar-preparation.js';
 void loadAvatarSurfaces();
+void loadAvatarGeometry();
 const buildings = Promise.all(['womb','trc','hashimoto','hirakata'].map(fetchArchitecture));
 import atlases from './studio/atlases.js';
 graphics.atlases=atlases;
