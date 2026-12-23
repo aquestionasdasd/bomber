@@ -43,6 +43,27 @@ assert.equal(nav.planLeg,null);
 assert.equal(nav.workerStats.failed,1);
 console.log('PASS route worker cancellation, deadlines, special traversal, round and collision revision');
 
+// Crowded defenders can trigger an immediate retry on every physics tick.
+const anchor=makePlanner(map,nav,Mock);
+anchor.begin(match);w.onmessage({data:{ready:true}});
+bot.pathIntent='anchor';
+assert.equal(leg(200,'anchor'),null);
+w.reply([{x:2,y:0,z:1},goal]);
+bot.path=leg(204,'anchor');
+const sent=nav.workerStats.sent;
+for(let time=208;time<284;time+=4)assert.equal(leg(time,'anchor'),bot.path);
+assert.equal(nav.workerStats.sent,sent);
+assert.equal(leg(284,'anchor'),null);
+w.reply([{x:3,y:0,z:1},goal]);bot.path=leg(286,'anchor');
+goal.z=2;assert.equal(leg(287,'anchor'),null);
+w.reply([{x:4,y:0,z:2,ladder:'A'},goal]);bot.path=leg(290,'anchor');
+assert.equal(leg(292,'anchor'),null);
+w.reply([{x:2,y:0,z:1},goal]);bot.path=leg(294,'anchor');
+assert.equal(leg(296,'urgent'),undefined);
+assert.equal(leg(299,'anchor'),null);
+anchor.close();
+console.log('PASS bounded defensive route reuse, moved goal and immediate special/urgent replies');
+
 const {fetchArchitecture}=await import('./public/architecture.js');
 const original=globalThis.fetch;
 try{
