@@ -1,3 +1,4 @@
+import {createSectorView} from './visibility-grid.js';
 import womb from './architecture/womb.js';
 import trc from './architecture/trc.js';
 import hashimoto from './architecture/hashimoto.js';
@@ -20,20 +21,23 @@ const hints={
 };
 const pos=([x,z,y=0])=>({x,z,y});
 const rect=(a,b,c,d)=>[[a,b],[c,b],[c,d],[a,d]];
-const layers=new Map(),routes=new Map();
+const layers=new Map(),routes=new Map(),visibility=new Map();
 export function supplyArchitecture(id,bytes){layers.set(id,bytes);}
-async function loadRoutes(id,signal){
+async function loadBake(id,kind,signal){
  try{
-  const r=await fetch(new URL('./architecture/'+id+'.routes.bin',import.meta.url),{signal});
+  const r=await fetch(new URL('./architecture/'+id+'.'+kind+'.bin',import.meta.url),{signal});
   if(!r.ok)return;
   const data=await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
-  if(!signal.aborted)routes.set(id,decodeRoutes(data,plans[id]));
+  if(!signal.aborted){
+   if(kind==='routes')routes.set(id,decodeRoutes(data,plans[id]));
+   else visibility.set(id,data);
+  }
  }catch{ /* A cache miss or incompatible export uses the exact live builder. */ }
 }
 export async function fetchArchitecture(id){
  if(layers.has(id))return;
  const abort=new AbortController();
- const loading=loadRoutes(id,abort.signal);
+ const loading=Promise.all(['routes','visibility'].map(kind=>loadBake(id,kind,abort.signal)));
  const r=await fetch(new URL('./architecture/'+id+'.bin',import.meta.url));
  if(!r.ok)throw Error(id+' HTTP '+r.status);
  const raw=await r.arrayBuffer();
@@ -44,7 +48,7 @@ export async function fetchArchitecture(id){
  finally{clearTimeout(timer);abort.abort();}
 }
 
-function architectureBatches(reader,id){
+export function architectureBatches(reader,id){
  const groups=reader.getUint32(0,true);
  // Combine nearby 24 m export tiles on the same floor before allocating GPU
  // buffers. Keep ground paving (survives collapse) and each bus target separate.
@@ -102,7 +106,7 @@ function assemble(T,id,world,targets){
    const joint=grid.mul(surface).mul(.24).oneMinus();
    material.outputNode=vec4(output.rgb.mul(shade).mul(joint).add(vec3(.4,.72,1).mul(edge).mul(smoothstep(.018,.27,l))),output.a);
  }
- const batches=architectureBatches(reader,id);
+ const batches=architectureBatches(reader,id),meshes=[];
  for(const [j,{n,len,target,parts}] of batches.entries()){
    const p=new Float32Array(n*3),normal=new Int8Array(n*3),color=new Float32Array(n*3);
    const index=n<65535?new Uint16Array(len):new Uint32Array(len);
@@ -131,9 +135,10 @@ function assemble(T,id,world,targets){
      if(!targets[target-1]||targets[target-1].nodes.length)throw Error('Invalid bus target '+target);
      targets[target-1].nodes.push(mesh);
    }
-   mesh.name=id+' / architecture '+j;world.add(mesh);
+   mesh.name=id+' / architecture '+j;world.add(mesh);meshes.push(mesh);
  }
  if(targets.some(g=>!g.nodes.length))throw Error('Missing bus target mesh '+id);
+ if(visibility.has(id))world.sectorView=createSectorView(T,meshes,raw,visibility.get(id));
  return batches.length;
 }
 
@@ -191,10 +196,12 @@ export function createRebuilt(T,scene,id){
    doors.push({id:key,x,z,width,y:0,axis:'z',label:'搬送シャッター'});
    const group=new T.Group(),leaf=new T.Mesh(new T.BoxGeometry(.21,2.9,width),new T.MeshStandardMaterial({color:'#c77539'}));
    group.position.set(x,0,z);leaf.position.y=1.45;leaf.userData.trcDoor=key;
-   for(let n=-3;n<=3;n++){
-     const stripe=new T.Mesh(new T.BoxGeometry(.225,.066,width-.04),new T.MeshBasicMaterial({color:n===0?'#ffe09a':'#533f44'}));
-     stripe.position.y=n*.36;stripe.userData.trcDoor=key;leaf.add(stripe);
-   }
+   const rail=new T.BoxGeometry(.225,.066,width-.04);
+   const stripes=new T.InstancedMesh(rail,new T.MeshBasicMaterial({color:'#533f44'}),6);
+   for(const [i,n] of [-3,-2,-1,1,2,3].entries())stripes.setMatrixAt(i,new T.Matrix4().makeTranslation(0,n*.36,0));
+   const center=new T.Mesh(rail,new T.MeshBasicMaterial({color:'#ffe09a'}));
+   stripes.userData.trcDoor=center.userData.trcDoor=key;
+   leaf.add(stripes,center);
    group.add(leaf);world.add(group);doorMeshes.set(key,{group,leaf,amount:0});
  }
  const ladders=plan.ladders.map(([id,x,z,height,a,b])=>({id,x,z,height,exit:{x:a,z:b,y:height}}));

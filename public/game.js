@@ -5544,7 +5544,7 @@ if(renderExperiments.get('frameProbe')==='1'){
     try{draw();}
     finally{probe.endDraw();}
   };
-  window.qaLatency=()=>({routes:navigation.workerStats});
+  window.qaLatency=()=>({routes:navigation.workerStats,visibility:map.world.sectorView?.stats});
   frame=function(now){
     probe.beginFrame(now);
     try{runFrame(now);}

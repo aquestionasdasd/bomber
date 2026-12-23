@@ -7,7 +7,30 @@ export function createBoardableBusModels(T,parent,clock){
  function part(root,g,m,x,y,z,sx,sy,sz){const mesh=new T.Mesh(g,materials[m]);mesh.position.set(x,y,z);mesh.scale.set(sx,sy,sz);mesh.castShadow=mesh.receiveShadow=true;mesh.userData.solid=true;if(m==='glass')mesh.userData.busGlass=true;root.add(mesh);return mesh;}
  function panel(root,x,y,z,w,h,rotation=0){const c=document.createElement('canvas');c.width=512;c.height=128;const ctx=c.getContext('2d'),tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;const mat=new T.MeshBasicMaterial({map:tex,side:T.DoubleSide}),g=new T.PlaneGeometry(w,h);geometries.add(g);const mesh=new T.Mesh(g,mat);mesh.position.set(x,y,z);mesh.rotation.y=rotation;root.add(mesh);materials['label'+Object.keys(materials).length]=mat;return{ctx,tex,mesh,stamp:null};}
  function print(p,top,bottom){p.ctx.fillStyle='#102420';p.ctx.fillRect(0,0,512,128);p.ctx.fillStyle='#e7eadb';p.ctx.font='bold 31px "Meiryo",sans-serif';p.ctx.textAlign='center';p.ctx.fillText(top,256,43);p.ctx.fillStyle='#d7ff94';p.ctx.font='bold 47px "Meiryo",sans-serif';p.ctx.fillText(bottom,256,106);p.tex.needsUpdate=true;}
- function label(root,text,x,y,z,w,h,rotation=0){const p=panel(root,x,y,z,w,h,rotation);print(p,text,'');}
+ // Static boards share one atlas and geometry across vehicles. Fuel and
+ // stop displays keep their independent canvases and update cadence.
+ let signage;
+ function labels(root){
+  if(!signage){
+   const atlas=document.createElement('canvas');atlas.width=512;atlas.height=384;
+   const ctx=atlas.getContext('2d'),tex=new T.CanvasTexture(atlas);
+   tex.colorSpace=T.SRGBColorSpace;
+   const g=new T.BufferGeometry(),p=[],uv=[],ids=[];
+   const panels=[['枚方市駅  しばくでバス',0,2.92,5.36,2.22,.32,0],['SHIBAKUDE BUS',1.31,1.55,0,3.8,.38,Math.PI/2],['しばくでバス',-1.31,1.55,-2.8,2.2,.35,-Math.PI/2]];
+   for(const [i,[text,x,y,z,w,h,r]] of panels.entries()){
+    ctx.save();ctx.translate(0,i*128);print({ctx,tex},text,'');ctx.restore();
+    for(const [u,v] of [[0,1],[1,1],[0,0],[1,0]]){
+     p.push(x+(u-.5)*w*Math.cos(r),y+(v-.5)*h,z-(u-.5)*w*Math.sin(r));
+     uv.push(u,(2-i+v)/3);
+    }
+    for(const j of [0,2,1,2,3,1])ids.push(i*4+j);
+   }
+   g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+   g.setIndex(ids);g.computeVertexNormals();geometries.add(g);
+   materials.signs=new T.MeshBasicMaterial({map:tex,side:T.DoubleSide});signage=g;
+  }
+  root.add(new T.Mesh(signage,materials.signs));
+ }
  for(const pose of clock.poses(0)){const root=new T.Group();root.name='しばくでバス / '+pose.id;parent.add(root);models.set(pose.id,root);
   // Hollow cabin; the visible door and driver are independent moving parts.
   for(const p of BUS_CABIN_PANELS)part(root,box,p.m,p.x,p.y,p.z,p.w,p.h,p.d);
@@ -20,7 +43,7 @@ export function createBoardableBusModels(T,parent,clock){
   for(const [g,m,x,y,z,sx,sy,sz]of[[box,'uniform',.64,1.38,4.08,.5,.67,.36],[sphere,'skin',.64,1.96,4.1,.22,.25,.22],[box,'cap',.64,2.17,4.15,.48,.09,.5],[box,'uniform',.34,1.38,4.34,.16,.15,.5],[box,'uniform',.96,1.38,4.34,.16,.15,.5]]){const mesh=part(driver,g,m,x,y,z,sx,sy,sz);mesh.userData.busDriver=pose.id;mesh.userData.head=y>1.7;}
   const steering=part(root,wheel,'black',.64,1.43,4.62,.31,.035,.31);steering.rotation.x=.8;
   dashboards.set(pose.id,panel(root,.64,1.96,5.10,.8,.22,Math.PI));
-  label(root,'枚方市駅  しばくでバス',0,2.92,5.36,2.22,.32);label(root,'SHIBAKUDE BUS',1.31,1.55,0,3.8,.38,Math.PI/2);label(root,'しばくでバス',-1.31,1.55,-2.8,2.2,.35,-Math.PI/2);
+  labels(root);
   const batches=new Map();for(const child of [...root.children]){if(!child.isMesh||child.geometry!==box&&child.geometry!==wheel)continue;child.updateMatrix();const key=child.geometry.uuid+child.material.uuid;if(!batches.has(key))batches.set(key,{g:child.geometry,m:child.material,matrices:[]});batches.get(key).matrices.push(child.matrix.clone());root.remove(child);}
   for(const b of batches.values()){const mesh=new T.InstancedMesh(b.g,b.m,b.matrices.length);b.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;mesh.castShadow=mesh.receiveShadow=true;mesh.userData.solid=true;if(b.m===materials.glass)mesh.userData.busGlass=true;root.add(mesh);}}
  for(const stop of clock.stops(0)){const at=busPoint(stop,-3.4,3.8),root=new T.Group();root.position.set(at.x,0,at.z);root.rotation.y=stop.yaw;parent.add(root);root.name='バス到着案内 / '+stop.id;

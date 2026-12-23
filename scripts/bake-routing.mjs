@@ -78,13 +78,14 @@ for(const id of ['womb','trc','hashimoto','hirakata']){
   assert.deepEqual((await ask({args,token:0})).points,nav.path(...args));
  }
  if(id==='hirakata'){
-  const times=[];
+  const times=[],main=[];
   for(let i=0;i<5;i++){
    m.collision.invalidate();
    const start=performance.now();
-   await ask(payload);times.push(Math.round((performance.now()-start)*10)/10);
+   const roundtrip=ask(payload);main.push(Math.round((performance.now()-start)*100)/100);
+   await roundtrip;times.push(Math.round((performance.now()-start)*10)/10);
   }
-  console.log('worker reinitialization round trips (ms)',times);
+  console.log('worker reinitialization round trips (ms)',times,'sender',main);
  }
  }finally{await worker.terminate();}
  console.log(id,nav.nodeCount,'nodes',paths.size,'cached routes',pairs,'live routes verified');
